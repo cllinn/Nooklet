@@ -1,0 +1,17 @@
+/build*/
+/dist/
+/out/
+/.vs/
+/.cache/
+CMakeUserPresets.json
+*.user
+*.sqlite*
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+*.pdb
+*.obj
+__pycache__/
+.DS_Store
+Thumbs.db
