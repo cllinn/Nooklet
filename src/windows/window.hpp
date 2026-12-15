@@ -1,0 +1,135 @@
+#pragma once
+#include "storage/store.hpp"
+#include "windows/paint.hpp"
+#include "windows/platform.hpp"
+#include <commctrl.h>
+#include <shellapi.h>
+#include <map>
+#include <vector>
+
+namespace nooklet::win {
+
+enum class Page { tasks, edit, settings, archive };
+enum class Action {
+    none, back, pin, settings, close, add, row, done, restore, save, cancel,
+    user, ai, todo, doing, undated, mute, red, yellow, archive, undo, scrollbar, exitApp
+};
+struct Target {
+    Action action = Action::none;
+    Id id = 0;
+    bool operator==(const Target&) const = default;
+};
+struct Button {
+    RECT box;
+    Target target;
+};
+
+enum Field : int { title = 101, created, due, progress, lead, previous };
+
+struct Draft {
+    Task task;
+    bool undated = false;
+    Reminders prefs;
+    Reminders original;
+    std::map<Field, HWND> controls;
+};
+
+class Window {
+public:
+    explicit Window(const std::string& path);
+    HWND create(bool tray = true);
+    bool accelerators(const MSG& msg);
+    HWND handle() const { return hwnd; }
+private:
+    static LRESULT CALLBACK proc(HWND, UINT, WPARAM, LPARAM);
+    LRESULT event(UINT, WPARAM, LPARAM);
+    void initialize();
+    void setTray(bool add);
+    void menu();
+    void show(bool activate);
+    void fold();
+    void moveEnd(RECT box);
+    void resetGeometry();
+    void placeWindow();
+    void savePlacement();
+    void choosePage(Page newPage, const Task* t = nullptr);
+    void reload();
+    void redraw();
+    void paint(HDC dc);
+    void header(Canvas& c);
+    void list(Canvas& c);
+    void editor(Canvas& c);
+    void settings(Canvas& c);
+    void footer(Canvas& c);
+    void action(Target t);
+    void select(int direction);
+    void scroll(int delta);
+    void pointerMove(POINT pt);
+    void trackFold();
+    void showError(const std::exception& e);
+    void commitForm();
+    Reminders readReminders() const;
+    void makeFields();
+    void layoutFields();
+    void clearFields();
+    HWND control(Field field, DWORD style, const wchar_t* type);
+    void addTarget(RECT box, Action a, Id id = 0);
+    Target hit(POINT pt) const;
+    void iconButton(Canvas&, int cx, int cy, Action, Icon, bool active = false);
+    void toggle(Canvas&, int cx, int cy, bool active, Action a);
+    void segment(Canvas&, RECT r, Action first, Action second, bool right, const wchar_t*, const wchar_t*);
+    void pill(Canvas&, RECT box, Action, const wchar_t*, bool primary);
+    void scrollHandle(Canvas& c, int from, int to);
+    void configureTips();
+    void changeTask(Task task, bool complete);
+    void toast(const Task& task);
+    bool inForm() const { return page == Page::edit || page == Page::settings; }
+    int formHeight() const;
+    int formWidth() const;
+    int bodyY(int designY) const;
+    RECT fieldBox(int x, int y, int width, int height) const;
+    int unit(int size) const { return px(size, place.dpi); }
+    int logical(int size) const { return dip(size, place.dpi); }
+    POINT logicalPoint(LPARAM lp) const;
+    RECT windowBox() const;
+
+    HWND hwnd{}, tooltip{};
+    std::wstring className;
+    Store db;
+    Placement place;
+    Reminders prefs;
+    Time clock = now();
+    std::vector<Task> tasks;
+    std::vector<Task> archived;
+    std::int64_t knownVersion = 0;
+    Page page = Page::tasks;
+    Draft editing;
+    std::optional<std::pair<Reminders, Reminders>> settingsDraft;
+    Fonts fonts;
+    std::vector<Button> targets;
+    Target hot{}, pressed{};
+    POINT cursor{-1,-1};
+    int w{}, h{}; // current viewport in device-independent units
+    int offset{}, maxOffset{}, wheelRemainder{};
+    int thumbY{}, thumbH{}, dragY{}, dragOffset{};
+    int totalY{}, viewH{};
+    std::vector<std::pair<int, int>> spans;
+    std::vector<std::pair<std::wstring, std::wstring>> titles;
+    int layoutWidth = -1;
+    unsigned layoutDpi = 0;
+    Id selected{};
+    std::optional<Task> recent;
+    bool folded{}, moving{}, adjusting{}, useTray{}, trayReady{}, menuOpen{}, handlingError{};
+    bool trackingMouse{}, changedBySizing{}, trackingThumb{}, foldPending{};
+    UINT taskbarCreated{};
+    NOTIFYICONDATAW trayData{};
+};
+
+class GraphicsSession {
+    ULONG_PTR token = 0;
+public:
+    GraphicsSession();
+    ~GraphicsSession();
+};
+
+} // namespace nooklet::win

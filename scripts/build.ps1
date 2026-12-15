@@ -2,7 +2,10 @@
 param(
     [ValidateSet('Debug', 'Release')][string]$Configuration = 'Release',
     [string]$BuildDir = (Join-Path $PSScriptRoot '..\build'),
-    [switch]$SkipTests
+    [switch]$SkipTests,
+    [switch]$Fresh,
+    [switch]$DesktopSmoke,
+    [ValidateRange(1,300)][int]$IdleSeconds = 5
 )
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
@@ -23,11 +26,21 @@ $ctest = Join-Path (Split-Path -Parent $cmake) 'ctest.exe'
 # Keep Visual Studio's developer environment in this build process.
 & $devShell -Arch amd64 -HostArch amd64 -SkipAutomaticLocation -NoLogo
 $env:VSLANG = '1033'
-& $cmake -S $source -B $BuildDir -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_BUILD_TYPE=$Configuration" -DBUILD_TESTING=ON
+$configureOptions = @()
+$buildOptions = @()
+if ($Fresh) {
+    $configureOptions += '--fresh'
+    $buildOptions += '--clean-first'
+}
+& $cmake -S $source -B $BuildDir -G Ninja "-DCMAKE_MAKE_PROGRAM=$ninja" "-DCMAKE_BUILD_TYPE=$Configuration" -DBUILD_TESTING=ON @configureOptions
 if ($LASTEXITCODE) { throw 'Configure failed.' }
-& $cmake --build $BuildDir --parallel
+& $cmake --build $BuildDir --parallel @buildOptions
 if ($LASTEXITCODE) { throw 'Build failed.' }
 if (-not $SkipTests) {
     & $ctest --test-dir $BuildDir --output-on-failure --no-tests=error
     if ($LASTEXITCODE) { throw 'Tests failed.' }
+}
+if ($DesktopSmoke) {
+    & (Join-Path $BuildDir 'windows_smoke.exe') $BuildDir $IdleSeconds
+    if ($LASTEXITCODE) { throw 'Desktop smoke test failed.' }
 }
