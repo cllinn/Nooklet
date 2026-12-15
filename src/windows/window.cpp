@@ -8,7 +8,7 @@
 namespace nooklet::win {
 namespace {
 constexpr UINT trayEvent = WM_APP + 7;
-constexpr UINT_PTR clockTimer = 1, hideTimer = 2, undoTimer = 3;
+constexpr UINT_PTR clockTimer = 1, hideTimer = 2, undoTimer = 3, slideTimer = 4;
 constexpr auto appName = L"栖笺 · Nooklet";
 constexpr UINT openItem = 1, quitItem = 2, pinItem = 3;
 
@@ -86,7 +86,7 @@ void Window::initialize() {
     }
     scheduleMinute(hwnd);
     placeWindow();
-    if (useTray) show(true);
+    if (useTray) show();
 }
 
 void Window::setTray(bool add) {
@@ -108,7 +108,7 @@ void Window::menu() {
     POINT p{};
     GetCursorPos(&p);
     auto popup = CreatePopupMenu();
-    AppendMenuW(popup,MF_STRING,openItem,L"打开栖笺");
+    AppendMenuW(popup,MF_STRING,openItem,L"常显栖笺");
     AppendMenuW(popup,MF_STRING | (place.pinned ? MF_CHECKED : 0),pinItem,L"窗口置顶");
     AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
     AppendMenuW(popup,MF_STRING,quitItem,L"退出");
@@ -122,33 +122,163 @@ void Window::menu() {
     else trackFold();
 }
 
-void Window::show(bool activate) {
+void Window::openWidget() {
+    cancelFold();
+    const bool docked = place.edge != Edge::floating;
+    if (docked && (slide.active() || folded) && IsWindowVisible(hwnd) && !IsIconic(hwnd)) {
+        slide.detachOnOpen = true;
+        startSlide(true);
+        SetForegroundWindow(hwnd);
+        return;
+    }
+    place.edge = Edge::floating;
+    show();
+    if (docked) savePlacement();
+}
+
+void Window::show() {
     folded = false;
     hot = {};
     reload();
     placeWindow();
-    ShowWindow(hwnd,activate ? SW_SHOW : SW_SHOWNOACTIVATE);
+    ShowWindow(hwnd,IsIconic(hwnd) ? SW_RESTORE : SW_SHOW);
     // The collapsed handle has an empty hit map. Publish the expanded
     // controls before returning to the mouse queue, even on a busy desktop.
     UpdateWindow(hwnd);
-    if (activate) SetForegroundWindow(hwnd);
+    SetForegroundWindow(hwnd);
     trackFold();
 }
 
 void Window::fold() {
-    if (folded || inForm() || moving || menuOpen || handlingError ||
+    if (slide.active() || folded || inForm() || moving || menuOpen || handlingError ||
         place.edge == Edge::floating || !IsWindowVisible(hwnd) || GetCapture() == hwnd) return;
-    folded = true;
     hot = {};
     selected = 0;
+    startSlide(false);
+}
+
+void DockSlide::clear() {
+    if (previous) SelectObject(image,previous);
+    if (bitmap) DeleteObject(bitmap);
+    if (image) DeleteDC(image);
+    image = nullptr;
+    previous = nullptr;
+    bitmap = nullptr;
+}
+
+void Window::startSlide(bool opening) {
+    cancelFold();
+    if (slide.active() && slide.opening == opening) return;
+    BOOL effects = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&effects,0);
+    if (!effects || !IsWindowVisible(hwnd) || inForm() || place.edge == Edge::floating) {
+        settleSlide(opening);
+        return;
+    }
+    if (!slide.active()) {
+        if (opening) {
+            clock = now();
+            if (knownVersion != db.dataVersion()) reload();
+        }
+        auto dest = GetDC(hwnd);
+        slide.image = CreateCompatibleDC(dest);
+        slide.bitmap = CreateCompatibleBitmap(dest,width(place.box),height(place.box));
+        ReleaseDC(hwnd,dest);
+        if (!slide.image || !slide.bitmap || !(slide.previous = SelectObject(slide.image,slide.bitmap))) {
+            settleSlide(opening);
+            return;
+        }
+        // Fixed-size content slides behind a moving clip. No per-frame text layout.
+        const auto oldW = w, oldH = h;
+        w = logical(width(place.box));
+        h = logical(height(place.box));
+        renderPanel(slide.image);
+        w = oldW;
+        h = oldH;
+        targets.clear();
+        slide.reveal = opening ? 0.0 : 1.0;
+        configureTips();
+    }
+    slide.opening = opening;
+    slide.from = slide.reveal;
+    auto remaining = opening ? 1.0-slide.from : slide.from;
+    slide.durationMs = std::max(65.0,remaining*(opening ? 210.0 : 230.0));
+    slide.started = DockSlide::Clock::now();
+    if (remaining <= 0 || !SetTimer(hwnd,slideTimer,USER_TIMER_MINIMUM,nullptr)) {
+        settleSlide(opening);
+        return;
+    }
     placeWindow();
 }
 
+void Window::advanceSlide() {
+    if (!slide.active()) return;
+    const auto elapsed = std::chrono::duration<double,std::milli>(DockSlide::Clock::now()-slide.started);
+    const auto t = elapsed.count()/slide.durationMs;
+    if (t >= 1.0) {
+        settleSlide(slide.opening);
+        return;
+    }
+    slide.reveal = slide.from + ((slide.opening ? 1.0 : 0.0)-slide.from)*easeSlide(t);
+    auto frame = slideBox(place.box,place.edge,place.dpi,slide.reveal);
+    const auto end = slide.opening ? place.box : handleBox(place.box,place.edge,place.dpi);
+    if (EqualRect(&frame,&end)) {
+        settleSlide(slide.opening);
+        return;
+    }
+    auto actual = windowBox();
+    if (!EqualRect(&actual,&frame)) {
+        placeWindow();
+        UpdateWindow(hwnd);
+    }
+}
+
+void Window::settleSlide(bool expanded) {
+    KillTimer(hwnd,slideTimer);
+    slide.clear();
+    folded = !expanded;
+    const bool detach = expanded && slide.detachOnOpen;
+    if (detach) place.edge = Edge::floating;
+    slide.detachOnOpen = false;
+    placeWindow();
+    configureTips();
+    UpdateWindow(hwnd);
+    if (expanded && containsMouse(windowBox())) {
+        TRACKMOUSEEVENT track{sizeof(track),TME_LEAVE,hwnd,0};
+        trackingMouse = TrackMouseEvent(&track) != FALSE;
+    }
+    trackFold();
+    if (detach) savePlacement();
+}
+
+void Window::renderSlide(HDC dc) {
+    RECT area{};
+    GetClientRect(hwnd,&area);
+    const int cx = width(area), cy = height(area);
+    const auto hiddenX = width(place.box)-cx, hiddenY = height(place.box)-cy;
+    const bool top = place.edge == Edge::top;
+    const int sourceX = top ? hiddenX/2 : place.edge == Edge::left ? hiddenX : 0;
+    const int sourceY = top ? hiddenY : hiddenY/2;
+    BitBlt(dc,0,0,cx,cy,slide.image,sourceX,sourceY,SRCCOPY);
+    if (slide.reveal < 0.12) {
+        Canvas canvas(dc,fonts,place.dpi);
+        const int span = static_cast<int>(60*(1.0-easeSlide(slide.reveal/0.12)));
+        if (!span) return;
+        const auto grip = top ? rect((w-span)/2,3,span,4)
+            : rect(place.edge == Edge::left ? 3 : w-7,(h-span)/2,4,span);
+        canvas.round(grip,2,handleColor());
+    }
+}
+
+void Window::cancelFold() {
+    KillTimer(hwnd,hideTimer);
+    foldPending = false;
+}
+
 void Window::trackFold() {
-    if (folded || inForm() || place.edge == Edge::floating || !IsWindowVisible(hwnd) || moving) return;
-    if (containsMouse(windowBox())) {
-        KillTimer(hwnd,hideTimer);
-        foldPending = false;
+    if (folded || slide.active() || inForm() || place.edge == Edge::floating || !IsWindowVisible(hwnd) || moving ||
+        containsMouse(windowBox())) {
+        cancelFold();
     } else if (!foldPending) {
         SetTimer(hwnd,hideTimer,550,nullptr);
         foldPending = true;
@@ -163,7 +293,8 @@ RECT Window::windowBox() const {
 
 void Window::placeWindow() {
     auto b = place.box;
-    if (folded) b = handleBox(b,place.edge,place.dpi);
+    if (slide.active()) b = slideBox(b,place.edge,place.dpi,slide.reveal);
+    else if (folded) b = handleBox(b,place.edge,place.dpi);
     else if (inForm()) {
         const auto requiredW = std::max(width(b),unit(formWidth()));
         const auto requiredH = std::max(height(b),unit(formHeight()));
@@ -173,13 +304,14 @@ void Window::placeWindow() {
     // A sizing frame enforces the OS minimum border width, even when
     // WM_GETMINMAXINFO asks for a smaller window. The handle has no resize grip.
     const auto style = GetWindowLongPtrW(hwnd,GWL_STYLE);
-    const auto nextStyle = folded ? (style & ~WS_THICKFRAME) : (style | WS_THICKFRAME);
+    const auto nextStyle = (folded || slide.active()) ? (style & ~WS_THICKFRAME) : (style | WS_THICKFRAME);
     const bool frameChanged = style != nextStyle;
     if (frameChanged) SetWindowLongPtrW(hwnd,GWL_STYLE,nextStyle);
     // A docked flyout must stay above the app underneath while it is in use.
     const bool top = place.pinned || place.edge != Edge::floating;
+    const UINT flags = SWP_NOACTIVATE | SWP_NOOWNERZORDER | (frameChanged ? SWP_FRAMECHANGED : 0);
     SetWindowPos(hwnd,top ? HWND_TOPMOST : HWND_NOTOPMOST,b.left,b.top,width(b),height(b),
-                 SWP_NOACTIVATE | SWP_NOOWNERZORDER | (frameChanged ? SWP_FRAMECHANGED : 0));
+                 flags | (slide.active() ? SWP_NOZORDER | SWP_NOCOPYBITS : 0));
     adjusting = false;
     redraw();
 }
@@ -191,7 +323,13 @@ void Window::savePlacement() {
 void Window::moveEnd(RECT box) {
     if (adjusting || folded) return;
     const auto work = workArea(box);
-    if (!changedBySizing) place.edge = detectEdge(box,work,unit(13));
+    const bool dragged = box.left != moveStart.left || box.top != moveStart.top;
+    if (!changedBySizing && dragged)
+        place.edge = detectEdge(box,work,unit(13));
+    if (!changedBySizing && !dragged) {
+        trackFold();
+        return;
+    }
     if (inForm()) {
         const auto old = place.box;
         if (!changedBySizing) box = rect(box.left,box.top,width(old),height(old));
@@ -204,6 +342,7 @@ void Window::moveEnd(RECT box) {
 
 void Window::resetGeometry() {
     if (moving || adjusting) return;
+    if (slide.active()) settleSlide(slide.opening);
     place = restorePlacement(serialize(place));
     placeWindow();
     layoutFields();
@@ -264,7 +403,7 @@ void Window::configureTips() {
         info.uId = i;
         SendMessageW(tooltip,TTM_DELTOOLW,0,reinterpret_cast<LPARAM>(&info));
     }
-    if (folded) return;
+    if (folded || slide.active()) return;
     auto add = [&](UINT_PTR id, int center, const wchar_t* label) {
         info.uId = id;
         info.rect = rect(unit(center-15),unit(13),unit(30),unit(30));
@@ -348,7 +487,7 @@ void Window::action(Target target) {
 }
 
 void Window::scroll(int diff) {
-    if (inForm() || folded) return;
+    if (inForm() || folded || slide.active()) return;
     offset = std::clamp(offset + diff,0,maxOffset);
     hot = {};
     selected = 0;
@@ -362,8 +501,8 @@ POINT Window::logicalPoint(LPARAM lp) const {
 }
 
 void Window::pointerMove(POINT point) {
-    if (folded) {
-        show(false);
+    if (folded || slide.active()) {
+        startSlide(true);
         return;
     }
     if (!trackingMouse) {
@@ -377,7 +516,7 @@ void Window::pointerMove(POINT point) {
         redraw();
         return;
     }
-    if (foldPending) { KillTimer(hwnd,hideTimer); foldPending = false; }
+    if (foldPending) cancelFold();
     auto target = hit(point);
     if (target != hot || selected != 0) {
         selected = 0;
@@ -397,7 +536,7 @@ void Window::showError(const std::exception& e) {
 }
 
 bool Window::accelerators(const MSG& msg) try {
-    if (msg.message != WM_KEYDOWN || folded) return false;
+    if (msg.message != WM_KEYDOWN || folded || slide.active()) return false;
     const auto key = msg.wParam;
     const bool controlDown = GetKeyState(VK_CONTROL) < 0;
     if (inForm()) {
@@ -441,7 +580,7 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NCCALCSIZE: return 0;
     case WM_NCACTIVATE: return DefWindowProcW(hwnd,msg,wp,-1);
     case WM_NCHITTEST: {
-        if (folded) return HTCLIENT;
+        if (folded || slide.active()) return HTCLIENT;
         POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
         ScreenToClient(hwnd,&pt);
         RECT client{};
@@ -463,7 +602,7 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_NCMOUSELEAVE: trackFold(); break;
     case WM_GETMINMAXINFO: {
         auto mm = reinterpret_cast<MINMAXINFO*>(lp);
-        if (folded) mm->ptMinTrackSize = {1,1};
+        if (folded || slide.active()) mm->ptMinTrackSize = {1,1};
         else if (inForm()) {
             const auto area = workArea(place.box);
             mm->ptMinTrackSize = {std::min(width(area),unit(formWidth())),std::min(height(area),unit(formHeight()))};
@@ -491,16 +630,25 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_SIZE:
         if (wp != SIZE_MINIMIZED) {
             w = logical(LOWORD(lp)); h = logical(HIWORD(lp));
-            layoutFields();
-            configureTips();
+            if (!slide.active()) {
+                layoutFields();
+                configureTips();
+            }
             redraw();
         }
         return 0;
-    case WM_ENTERSIZEMOVE: moving = true; changedBySizing = false; return 0;
+    case WM_ENTERSIZEMOVE:
+        if (slide.active()) settleSlide(true);
+        cancelFold();
+        moveStart = windowBox();
+        moving = true;
+        changedBySizing = false;
+        return 0;
     case WM_SIZING: changedBySizing = true; break;
     case WM_EXITSIZEMOVE: moving = false; moveEnd(windowBox()); return 0;
     case WM_DPICHANGED: {
         if (adjusting) break;
+        if (slide.active()) settleSlide(slide.opening);
         auto suggested = *reinterpret_cast<RECT*>(lp);
         const auto newDpi = static_cast<unsigned>(HIWORD(wp));
         if (folded || inForm()) {
@@ -517,7 +665,7 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_DISPLAYCHANGE: resetGeometry(); break;
     case WM_LBUTTONDOWN: {
-        if (folded) { show(true); return 0; }
+        if (slide.active() || folded) { settleSlide(true); return 0; }
         if (GetUpdateRect(hwnd,nullptr,FALSE)) UpdateWindow(hwnd);
         auto pt = logicalPoint(lp);
         pressed = hit(pt);
@@ -564,7 +712,7 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
         break;
     case WM_COMMAND:
         if (!lp) {
-            if (LOWORD(wp) == openItem) show(true);
+            if (LOWORD(wp) == openItem) openWidget();
             else if (LOWORD(wp) == quitItem) action({Action::exitApp});
             else if (LOWORD(wp) == pinItem) action({Action::pin});
             return 0;
@@ -584,14 +732,14 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
         redraw();
         return TRUE;
     case WM_TIMER:
-        if (wp == clockTimer) {
+        if (wp == slideTimer) advanceSlide();
+        else if (wp == clockTimer) {
             clock = now();
             scheduleMinute(hwnd);
             if (knownVersion != db.dataVersion()) reload();
             else if (IsWindowVisible(hwnd)) redraw();
-        } else if (wp == hideTimer) {
-            KillTimer(hwnd,hideTimer);
-            foldPending = false;
+        } else if (wp == hideTimer && foldPending) {
+            cancelFold();
             if (!containsMouse(windowBox())) fold();
         } else if (wp == undoTimer) {
             KillTimer(hwnd,undoTimer);
@@ -600,16 +748,20 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
         }
         return 0;
     case refreshMessage: reload(); return 0;
-    case showMessage: show(true); return 0;
+    case showMessage: openWidget(); return 0;
     case trayEvent:
-        if (lp == WM_LBUTTONUP) show(true);
+        if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) openWidget();
         else if (lp == WM_RBUTTONUP) menu();
         return 0;
     case WM_CLOSE:
+        if (slide.active()) settleSlide(true);
+        cancelFold();
         if (trayReady) ShowWindow(hwnd,SW_HIDE);
         else DestroyWindow(hwnd);
         return 0;
     case WM_DESTROY:
+        KillTimer(hwnd,slideTimer);
+        slide.clear();
         if (tooltip) DestroyWindow(tooltip);
         tooltip = nullptr;
         setTray(false);

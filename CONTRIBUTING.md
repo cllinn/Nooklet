@@ -38,7 +38,7 @@ ctest --test-dir build --output-on-failure
 - CTest 的 `core` 验证闰日、跨年、17:00 边界、跨午夜提醒、静音和归档。所有断言在 Release 下生效。
 - `storage` 验证独立连接、版本冲突、持久化和设置，`desktop` 在隐藏窗口里测试真实控件、归档、撤销、缩放与绘图对象回收。
 - 检测到 Python 时，`cli` 会测试中文路径、并发创建、版本冲突、字段更新、错误码和 JSON。
-- 在已登录 Windows 桌面中，使用以下命令执行完整进程测试。测试会短暂显示窗口，向该测试窗口发送鼠标消息，不会移动系统鼠标。测试使用临时数据库，退出后检查位置恢复。空闲采样以进程工作集、私有提交量和累积 CPU 时间表示，受硬件及系统缓存影响。
+- 在已登录 Windows 桌面中，使用以下命令执行完整进程测试。测试通过独立窗口检查焦点转移、托盘单击与双击、三边动画的中间尺寸及中断恢复，不会移动系统鼠标。测试使用临时数据库，退出后检查位置恢复。空闲采样以进程工作集、私有提交量和累积 CPU 时间表示，受硬件及系统缓存影响。
 
 ```powershell
 .\scripts\build.ps1 -DesktopSmoke -IdleSeconds 65
@@ -53,12 +53,12 @@ ctest --test-dir build --output-on-failure
 1. 更新 `VERSION`、README 中的包名和 `CHANGELOG.md`，提交后确认工作区干净。
 2. 在 Git 仓库根目录运行 `.\scripts\release.ps1 -DesktopSmoke -IdleSeconds 65`。无交互桌面的构建环境可以省略 `-DesktopSmoke`，再在桌面会话复核。
 3. 脚本用 `git archive` 导出当前提交，在全新目录构建并运行测试。接着将程序和文档按清单打包，解压验证版本和独立 Skill 安装，最后在 `dist` 输出 Windows 包、源码包及 SHA-256 清单。二进制包里的 `REVISION` 对应该次提交。中间文件仅在已忽略的 `build` 下。
-4. 检查校验值和解压运行结果后再打带说明的版本标签，如 `git tag -a v0.1.0 -m "Nooklet v0.1.0"`。脚本不推送、不创建远端 Release。
+4. 检查校验值和解压运行结果后再打带说明的版本标签，如 `git tag -a v0.1.1 -m "Nooklet v0.1.1"`。脚本不推送、不创建远端 Release。
 
 使用 PowerShell 在 `dist` 下校验两个 ZIP。
 
 ```powershell
-Get-Content .\Nooklet-v0.1.0-SHA256SUMS.txt | ForEach-Object {
+Get-Content .\Nooklet-v0.1.1-SHA256SUMS.txt | ForEach-Object {
     $expected, $file = $_ -split '  ', 2
     if ((Get-FileHash -Algorithm SHA256 -LiteralPath $file).Hash -ne $expected) {
         throw "校验失败 $file"

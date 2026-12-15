@@ -8,7 +8,7 @@ struct Placement {
     RECT box{}; // Always the expanded list rect, in physical screen coordinates.
     unsigned dpi = 96;
     Edge edge = Edge::floating;
-    bool pinned = false;
+    bool pinned = true;
 };
 
 inline int width(RECT b) { return b.right - b.left; }
@@ -23,6 +23,8 @@ unsigned monitorDpi(RECT nearBox);
 Edge detectEdge(RECT proposed, RECT work, int tolerance);
 RECT fit(RECT b, RECT work, Edge edge);
 RECT handleBox(RECT full, Edge edge, unsigned dpi);
+RECT slideBox(RECT full, Edge edge, unsigned dpi, double reveal);
+double easeSlide(double progress);
 Placement restorePlacement(const std::string& state);
 std::string serialize(const Placement& place);
 } // namespace nooklet::win

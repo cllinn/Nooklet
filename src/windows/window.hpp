@@ -3,6 +3,7 @@
 #include "windows/paint.hpp"
 #include "windows/platform.hpp"
 #include <commctrl.h>
+#include <chrono>
 #include <shellapi.h>
 #include <map>
 #include <vector>
@@ -34,6 +35,23 @@ struct Draft {
     std::map<Field, HWND> controls;
 };
 
+struct DockSlide {
+    using Clock = std::chrono::steady_clock;
+    Clock::time_point started{};
+    double from{}, reveal{}, durationMs{};
+    bool opening{}, detachOnOpen{};
+    HDC image{};
+    HBITMAP bitmap{};
+    HGDIOBJ previous{};
+
+    DockSlide() = default;
+    DockSlide(const DockSlide&) = delete;
+    DockSlide& operator=(const DockSlide&) = delete;
+    ~DockSlide() { clear(); }
+    void clear();
+    bool active() const { return image != nullptr; }
+};
+
 class Window {
 public:
     explicit Window(const std::string& path);
@@ -46,8 +64,15 @@ private:
     void initialize();
     void setTray(bool add);
     void menu();
-    void show(bool activate);
+    void openWidget();
+    void show();
     void fold();
+    void startSlide(bool opening);
+    void advanceSlide();
+    void settleSlide(bool expanded);
+    void renderSlide(HDC dc);
+    void renderPanel(HDC dc);
+    COLORREF handleColor() const;
     void moveEnd(RECT box);
     void resetGeometry();
     void placeWindow();
@@ -66,6 +91,7 @@ private:
     void scroll(int delta);
     void pointerMove(POINT pt);
     void trackFold();
+    void cancelFold();
     void showError(const std::exception& e);
     void commitForm();
     Reminders readReminders() const;
@@ -97,6 +123,7 @@ private:
     std::wstring className;
     Store db;
     Placement place;
+    DockSlide slide;
     Reminders prefs;
     Time clock = now();
     std::vector<Task> tasks;
@@ -109,6 +136,7 @@ private:
     std::vector<Button> targets;
     Target hot{}, pressed{};
     POINT cursor{-1,-1};
+    RECT moveStart{};
     int w{}, h{}; // current viewport in device-independent units
     int offset{}, maxOffset{}, wheelRemainder{};
     int thumbY{}, thumbH{}, dragY{}, dragOffset{};

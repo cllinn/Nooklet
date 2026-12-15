@@ -74,6 +74,12 @@ struct Driver {
 };
 
 void testGeometry() {
+    CHECK(restorePlacement("").pinned);
+    CHECK(restorePlacement("100 50 370 460 96 0 0").pinned);
+    CHECK(restorePlacement("100 50 370 460 96 2 0").edge == Edge::floating);
+    auto preference = restorePlacement("");
+    preference.pinned = false;
+    CHECK(!restorePlacement(serialize(preference)).pinned);
     RECT monitor{-1920,30,0,1080};
     auto b = rect(-312,200,310,300);
     CHECK(detectEdge(b,monitor,8) == Edge::right);
@@ -86,6 +92,26 @@ void testGeometry() {
     CHECK(width(handleBox(b,Edge::left,144)) == 15);
     CHECK(handleBox(b,Edge::top,192).top == b.top);
     CHECK(height(handleBox(b,Edge::top,192)) == 20);
+    CHECK(easeSlide(-1.0) == 0 && easeSlide(2.0) == 1);
+    CHECK(easeSlide(0.1) < 0.1 && easeSlide(0.9) > 0.9);
+    for (unsigned dpi : {96u,120u,144u,192u}) {
+        for (auto edge : {Edge::left,Edge::right,Edge::top}) {
+            const auto full = fit(b,monitor,edge);
+            auto prev = handleBox(full,edge,dpi);
+            for (int i = 0; i <= 100; ++i) {
+                const auto frame = slideBox(full,edge,dpi,easeSlide(i/100.0));
+                if (i == 0) CHECK(EqualRect(&prev,&frame));
+                CHECK(height(prev) <= height(frame) && width(prev) <= width(frame));
+                CHECK(frame.top >= full.top && frame.bottom <= full.bottom);
+                CHECK(frame.left >= full.left && frame.right <= full.right);
+                if (edge == Edge::top) CHECK(frame.top == full.top);
+                if (edge == Edge::right) CHECK(frame.right == full.right);
+                if (edge == Edge::left) CHECK(frame.left == full.left);
+                prev = frame;
+            }
+            CHECK(EqualRect(&prev,&full));
+        }
+    }
 }
 
 void exercise(const std::string& path, bool capture) {
@@ -181,13 +207,18 @@ void exercise(const std::string& path, bool capture) {
     CHECK(ui.box().right == area.right);
     auto place = restorePlacement(db.windowState());
     CHECK(place.edge == Edge::right && width(place.box) == ui.p(286));
+    SendMessageW(handle,WM_APP+7,1,WM_LBUTTONUP);
+    CHECK(restorePlacement(db.windowState()).edge == Edge::floating);
+    SendMessageW(handle,WM_TIMER,2,0);
+    CHECK(width(ui.box()) == ui.p(286));
     ui.move(rect(area.left+ui.p(80),area.top+ui.p(90),ui.p(286),ui.p(388)));
     place = restorePlacement(db.windowState());
     CHECK(place.edge == Edge::floating);
-    ui.click(ui.w()-94,28);
-    CHECK(restorePlacement(db.windowState()).pinned);
+    CHECK(place.pinned);
     ui.click(ui.w()-94,28);
     CHECK(!restorePlacement(db.windowState()).pinned);
+    ui.click(ui.w()-94,28);
+    CHECK(restorePlacement(db.windowState()).pinned);
     auto before = GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
     for (int i=0;i<50;++i) ui.hover(75,100+i);
     auto after = GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);

@@ -216,19 +216,32 @@ void Window::footer(Canvas& c) {
     }
 }
 
+COLORREF Window::handleColor() const {
+    Alert level = Alert::none;
+    for (const auto& task : tasks) level = std::max(level,reminder(task,prefs,clock));
+    return level == Alert::red ? red : level == Alert::yellow ? yellow : secondary;
+}
+
 void Window::paint(HDC dc) {
-    Canvas c(dc,fonts,place.dpi);
-    auto clear = rect(0,0,w+1,h+1);
-    c.fill(clear,paper);
-    targets.clear();
-    if (folded) {
-        Alert level = Alert::none;
-        for (const auto& task : tasks) level = std::max(level,reminder(task,prefs,clock));
-        const auto value = level == Alert::red ? red : level == Alert::yellow ? yellow : secondary;
-        if (place.edge == Edge::top) c.round(rect(7,3,w-14,4),2,value);
-        else c.round(rect(3,7,4,h-14),2,value);
+    if (slide.active()) {
+        renderSlide(dc);
         return;
     }
+    if (!folded) {
+        renderPanel(dc);
+        return;
+    }
+    Canvas c(dc,fonts,place.dpi);
+    c.fill(rect(0,0,w+1,h+1),paper);
+    targets.clear();
+    if (place.edge == Edge::top) c.round(rect(7,3,w-14,4),2,handleColor());
+    else c.round(rect(3,7,4,h-14),2,handleColor());
+}
+
+void Window::renderPanel(HDC dc) {
+    Canvas c(dc,fonts,place.dpi);
+    c.fill(rect(0,0,w+1,h+1),paper);
+    targets.clear();
     header(c);
     if (page == Page::edit) editor(c);
     else if (page == Page::settings) settings(c);

@@ -1,6 +1,7 @@
 #include "windows/geometry.hpp"
 #include <shellscalingapi.h>
 #include <algorithm>
+#include <cmath>
 #include <sstream>
 
 namespace nooklet::win {
@@ -48,6 +49,28 @@ RECT handleBox(RECT full, Edge edge, unsigned dpi) {
                 full.top + (height(full) - length) / 2, thin, length);
 }
 
+double easeSlide(double progress) {
+    const double u = std::clamp(progress,0.0,1.0);
+    return u*u*(3.0-2.0*u);
+}
+
+RECT slideBox(RECT full, Edge edge, unsigned dpi, double reveal) {
+    if (edge == Edge::floating || reveal >= 1) return full;
+    const auto tab = handleBox(full,edge,dpi);
+    if (reveal <= 0) return tab;
+    // Unfurl the short handle along the edge first. The list then slides
+    // perpendicular to the edge without crossing onto an adjacent screen.
+    const auto across = 1.0 - std::pow(1.0-reveal, 4);
+    const auto interpolate = [](int start, int end, double ratio) {
+        return start + static_cast<int>(std::lround((end-start)*ratio));
+    };
+    const bool top = edge == Edge::top;
+    const int w = interpolate(width(tab),width(full),top ? across : reveal);
+    const int h = interpolate(height(tab),height(full),top ? reveal : across);
+    if (top) return rect(full.left+(width(full)-w)/2,full.top,w,h);
+    return rect(edge == Edge::left ? full.left : full.right-w,full.top+(height(full)-h)/2,w,h);
+}
+
 Placement restorePlacement(const std::string& state) {
     std::istringstream input(state);
     Placement place;
@@ -62,6 +85,13 @@ Placement restorePlacement(const std::string& state) {
         h = std::max(px(minHeight, dpi), MulDiv(h, dpi, place.dpi));
         place.dpi = dpi;
         place.edge = static_cast<Edge>(e);
+        // v0.1.0 wrote an implicit "not pinned" even on a simple move. Start
+        // old layouts in widget mode, and honor subsequent explicit choices.
+        std::string mode;
+        if (!(input >> mode) || mode != "v2") {
+            place.pinned = true;
+            place.edge = Edge::floating;
+        }
         place.box = fit(rect(x,y,w,h), workArea(old), place.edge);
         return place;
     }
@@ -74,7 +104,7 @@ Placement restorePlacement(const std::string& state) {
 std::string serialize(const Placement& p) {
     std::ostringstream out;
     out << p.box.left << ' ' << p.box.top << ' ' << width(p.box) << ' ' << height(p.box) << ' '
-        << p.dpi << ' ' << static_cast<int>(p.edge) << ' ' << p.pinned;
+        << p.dpi << ' ' << static_cast<int>(p.edge) << ' ' << p.pinned << " v2";
     return out.str();
 }
 } // namespace nooklet::win

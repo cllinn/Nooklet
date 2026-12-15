@@ -54,6 +54,41 @@ RECT bounds(HWND hwnd) {
     return result;
 }
 
+bool above(HWND window, HWND other) {
+    for (HWND next = GetWindow(other,GW_HWNDPREV); next; next = GetWindow(next,GW_HWNDPREV))
+        if (next == window) return true;
+    return false;
+}
+
+void checkFocusLoss(HWND hwnd) {
+    const auto original = bounds(hwnd);
+    // Exercise a normal non-topmost peer, without importing or clicking any
+    // windows outside the test. Its edit field must keep keyboard focus.
+    HWND peer = CreateWindowExW(WS_EX_TOOLWINDOW,L"EDIT",L"Nooklet focus test",
+        WS_POPUP | WS_BORDER,original.left-50,original.top+50,
+        width(original),height(original)/2,nullptr,nullptr,GetModuleHandleW(nullptr),nullptr);
+    CHECK(peer);
+    struct Cleanup {
+        HWND window;
+        ~Cleanup() { DestroyWindow(window); }
+    } cleanup{peer};
+    ShowWindow(peer,SW_SHOW);
+    SetActiveWindow(peer);
+    SetFocus(peer);
+    CHECK(SetWindowPos(peer,HWND_TOP,0,0,0,0,SWP_NOMOVE|SWP_NOSIZE|SWP_SHOWWINDOW));
+    SendMessageW(hwnd,WM_ACTIVATE,WA_INACTIVE,reinterpret_cast<LPARAM>(peer));
+    SendMessageW(hwnd,WM_MOUSELEAVE,0,0);
+    Sleep(850);
+    const auto after = bounds(hwnd);
+    CHECK(IsWindowVisible(hwnd) && !IsIconic(hwnd));
+    CHECK(EqualRect(&original,&after));
+    CHECK(GetFocus() == peer);
+    std::cout << "After deactivation: visible, unchanged bounds, peer has focus, "
+              << "above peer=" << above(hwnd,peer) << std::endl;
+    CHECK(above(hwnd,peer));
+    CHECK(GetWindowLongPtrW(hwnd,GWL_EXSTYLE) & WS_EX_TOPMOST);
+}
+
 COLORREF sample(HWND hwnd, int x, int y) {
     HDC dc = GetDC(hwnd);
     auto current = bounds(hwnd);
@@ -67,6 +102,54 @@ COLORREF sample(HWND hwnd, int x, int y) {
     DeleteDC(off);
     ReleaseDC(hwnd,dc);
     return value;
+}
+
+void checkTrayOpen(HWND hwnd, RECT full, bool doubleClick) {
+    SendMessageW(hwnd,WM_CLOSE,0,0);
+    CHECK(!IsWindowVisible(hwnd));
+    SendMessageW(hwnd,WM_APP+7,1,WM_LBUTTONUP);
+    if (doubleClick) {
+        SendMessageW(hwnd,WM_APP+7,1,WM_LBUTTONDBLCLK);
+        SendMessageW(hwnd,WM_APP+7,1,WM_LBUTTONUP);
+    }
+    CHECK(IsWindowVisible(hwnd));
+    SendMessageW(hwnd,WM_ACTIVATE,WA_INACTIVE,0);
+    SendMessageW(hwnd,WM_MOUSELEAVE,0,0);
+    Sleep(1050);
+    const auto after = bounds(hwnd);
+    std::cout << (doubleClick ? "Tray double click" : "Tray single click")
+              << ", deactivate and leave: " << width(full) << "x" << height(full)
+              << " -> " << width(after) << "x" << height(after)
+              << ", visible=" << IsWindowVisible(hwnd) << ", iconic=" << IsIconic(hwnd) << std::endl;
+    CHECK(IsWindowVisible(hwnd) && !IsIconic(hwnd));
+    CHECK(width(after) == width(full) && height(after) == height(full));
+}
+
+void checkSlide(HWND hwnd, RECT full, Edge edge, unsigned dpi, bool opening) {
+    BOOL effects = TRUE;
+    SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&effects,0);
+    const auto tab = handleBox(full,edge,dpi);
+    auto last = opening ? tab : full;
+    auto destination = opening ? full : tab;
+    auto start = GetTickCount64();
+    unsigned frames = 0;
+    do {
+        auto frame = bounds(hwnd);
+        CHECK(frame.left >= full.left && frame.right <= full.right);
+        CHECK(frame.top >= full.top && frame.bottom <= full.bottom);
+        CHECK(opening ? width(frame) >= width(last) : width(frame) <= width(last));
+        CHECK(opening ? height(frame) >= height(last) : height(frame) <= height(last));
+        if (EqualRect(&frame,&destination)) {
+            std::cout << (opening ? "Reveal" : "Fold") << " edge " << static_cast<int>(edge)
+                      << ": " << frames << " intermediate sizes in " << GetTickCount64()-start << "ms" << std::endl;
+            if (effects) CHECK(frames >= 3);
+            return;
+        }
+        if (!EqualRect(&frame,&last)) ++frames;
+        last = frame;
+        Sleep(5);
+    } while (GetTickCount64()-start < 2300);
+    throw std::runtime_error("Slide did not reach the requested bounds");
 }
 
 void run(const fs::path& dir, int idleSeconds) {
@@ -121,6 +204,12 @@ void run(const fs::path& dir, int idleSeconds) {
         SendMessageW(hwnd,WM_LBUTTONDOWN,MK_LBUTTON,pt);
         SendMessageW(hwnd,WM_LBUTTONUP,0,pt);
     };
+    click(80,448-35);
+    until([&] { return GetDlgItem(hwnd,101) != nullptr; },"Missing editor for focus check");
+    SendMessageW(GetDlgItem(hwnd,101),WM_SETTEXT,0,reinterpret_cast<LPARAM>(L"Focus test"));
+    click(dip(width(bounds(hwnd)),d)-60,dip(height(bounds(hwnd)),d)-35);
+    until([&] { return GetDlgItem(hwnd,101) == nullptr; },"Focus fixture save failed");
+    checkFocusLoss(hwnd);
     const auto w = scale(320), h = scale(306);
     move(rect(area.left+scale(80),area.top+scale(60),w,h),true);
     CHECK(width(bounds(hwnd)) == w && height(bounds(hwnd)) == h);
@@ -137,23 +226,18 @@ void run(const fs::path& dir, int idleSeconds) {
         else y = cursor.y < (area.top+area.bottom)/2 ? area.bottom-h-scale(20) : area.top+scale(20);
         RECT target = rect(x,y,w,h);
         move(target);
-        try {
-            until([&] { return (top ? height(bounds(hwnd)) : width(bounds(hwnd))) == scale(10); },
-                  "Dock did not fold into a 10 dip handle", 55);
-        } catch (...) {
-            auto actual = bounds(hwnd);
-            std::cerr << "edge=" << static_cast<int>(edge) << " expected=" << scale(10)
-                      << " actual=" << width(actual) << "x" << height(actual)
-                      << " at " << actual.left << "," << actual.top << '\n';
-            throw;
-        }
+        checkSlide(hwnd,target,edge,d,false);
         auto folded = bounds(hwnd);
         auto expected = handleBox(target,edge,d);
         CHECK(EqualRect(&folded,&expected));
         CHECK(sample(hwnd,width(folded)/2,height(folded)/2) == color::red);
+        checkTrayOpen(hwnd,target,edge != Edge::right);
+        checkFocusLoss(hwnd);
+        move(rect(area.left+scale(80),area.top+scale(60),w,h));
+        move(target);
+        until([&] { auto r = bounds(hwnd); return EqualRect(&r,&expected); },"Redocking did not fold");
         mouse(4,4);
-        until([&] { return width(bounds(hwnd)) == w && height(bounds(hwnd)) == h; },
-              "Hover did not expand the dock");
+        checkSlide(hwnd,target,edge,d,true);
         auto expanded = bounds(hwnd);
         CHECK(EqualRect(&target,&expanded));
         // Do not yield between expansion and the click. A deferred paint
@@ -164,6 +248,35 @@ void run(const fs::path& dir, int idleSeconds) {
         CHECK(height(bounds(hwnd)) >= std::min(height(area),scale(507)));
         click(27,28);
         until([&] { return GetDlgItem(hwnd,101) == nullptr; },"Editor did not close");
+        BOOL effects = TRUE;
+        SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&effects,0);
+        if (effects) {
+            // Re-enter or use the tray while a fold is in flight.
+            SendMessageW(hwnd,WM_MOUSELEAVE,0,0);
+            until([&] {
+                const auto current = bounds(hwnd);
+                const int distance = top ? height(current) : width(current);
+                const int full = top ? h : w;
+                return distance < full*9/10 && distance > full/5;
+            },"No intermediate fold to interrupt");
+            if (edge == Edge::right) {
+                mouse(4,4);
+            } else {
+                SendMessageW(hwnd,WM_APP+7,1,WM_LBUTTONUP);
+                SendMessageW(hwnd,WM_APP+7,1,WM_LBUTTONDBLCLK);
+                SendMessageW(hwnd,WM_APP+7,1,WM_LBUTTONUP);
+            }
+            until([&] { auto r = bounds(hwnd); return EqualRect(&r,&target); },"Interrupted slide did not reopen");
+            if (edge != Edge::right) {
+                // A click on the title bar that doesn't move must not re-enable docking.
+                move(target);
+                SendMessageW(hwnd,WM_MOUSELEAVE,0,0);
+                Sleep(900);
+                auto r = bounds(hwnd);
+                CHECK(EqualRect(&r,&target));
+            }
+            std::cout << "Interrupted fold reopened on edge " << static_cast<int>(edge) << std::endl;
+        }
         move(rect(area.left+scale(80),area.top+scale(60),w,h));
     }
     std::cout << "Passed CLI refresh, three dock edges, hover, resizing and edit hold.\n";
