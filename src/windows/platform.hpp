@@ -1,0 +1,14 @@
+#pragma once
+#include <windows.h>
+#include <string>
+#include <string_view>
+
+namespace nooklet::win {
+std::wstring wide(std::string_view str);
+std::string utf8(std::wstring_view str);
+std::string databasePath();
+std::wstring instanceName(std::string_view path);
+void notifyDesktop(std::string_view path);
+constexpr UINT refreshMessage = WM_APP + 11;
+constexpr UINT showMessage = WM_APP + 12;
+} // namespace nooklet::win
