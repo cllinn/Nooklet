@@ -1,0 +1,4 @@
+interface:
+  display_name: "栖笺 · Nooklet"
+  short_description: "在本机栖笺工作台查询和维护任务、负责人、截止时间与可选进度"
+  default_prompt: "使用 $nooklet-tasks 查看栖笺中交给 AI 的待办，并按我的指示更新进度。"
