@@ -17,7 +17,7 @@ class Commands(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.home = Path(folder.name) / "栖笺 data"
+        self.home = Path(folder.name) / "任务 data"
 
     def cli(self, *args, code=0):
         response = subprocess.run(

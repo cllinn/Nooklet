@@ -1,9 +1,9 @@
-# 栖笺 · Nooklet
+# Nooklet
 
-一份可以停在屏幕边缘的本地任务清单。拖到边上，移开鼠标就能收起。临近截止的任务会变色，你和 Agent 可以通过小窗和命令行更新同一份清单。
+Nooklet 是一款 Windows 本地任务清单。把小窗拖到屏幕边缘，移开鼠标即可收起。临近截止的任务会变色。你可以在桌面小窗里管理任务，也可以让 Agent 通过命令行更新同一份清单。
 
 <p>
-  <img src="docs/screenshots/hover.png" alt="栖笺的任务列表，鼠标悬停时显示 Done" width="328">
+  <img src="docs/screenshots/hover.png" alt="Nooklet 的任务列表，鼠标悬停时显示 Done" width="328">
   <img src="docs/screenshots/settings.png" alt="红黄提醒时间和归档入口" width="328">
 </p>
 
@@ -11,14 +11,14 @@
 
 ## 开始使用
 
-1. 下载 Windows x64 免安装包 `Nooklet-v0.1.1-windows-x64.zip` 并解压到普通文件夹。
+1. 在 GitHub 仓库的 Releases 页面下载 `Nooklet-v0.1.2-windows-x64.zip` 并解压。
 2. 双击 `NookletDesktop.exe`。用鼠标拖动标题栏，把它放在方便的位置。
 3. 点「新建任务」或按 `Ctrl + N`，输入名称并按回车。默认由用户负责，截止时间取本地的下一个 17:00。
 4. 悬停在任务上，点右侧的 `Done`。误点时可立即「撤销」，也可在「设置 → 查看已归档任务」中恢复。
 
-支持 Windows 10 22H2 与 Windows 11 的 x64 桌面环境。首版在 Windows x64 上构建和验证，未提供 macOS 或 Linux 客户端。运行时使用系统的 Win32、GDI+、SQLite 和静态链接的 C++ 运行库。无需 Python、浏览器、账号或单独的后台服务。首版程序未做代码签名。
+支持 Windows 10 22H2 与 Windows 11 的 x64 桌面环境。程序无需 Python、浏览器、账号或单独的后台服务。Windows 可执行文件未签名。
 
-**从 0.1.0 升级**　先保存正在编辑的任务，右键旧版托盘图标选择「退出」，再打开新版。点击 × 只会把旧版隐藏，重复启动会唤出仍在运行的旧进程。升级保留任务、位置和大小，旧版布局首次按常显置顶打开。设置页左下角显示当前版本。
+**从旧版升级**　先保存正在编辑的任务，右键旧版托盘图标选择「退出」，再打开新版。点击 × 只会把旧版隐藏，重复启动会唤出仍在运行的旧进程。升级保留任务、位置和大小。设置页左下角显示当前版本。
 
 ### 窗口操作
 
@@ -89,7 +89,7 @@
 
 脚本把 [nooklet-tasks](skills/nooklet-tasks/SKILL.md)、配套 CLI 和许可证复制到当前用户的 `$CODEX_HOME\skills\nooklet-tasks`，未指定时使用 `~\.codex\skills\nooklet-tasks`。不会改 PATH 或系统启动项。已有同名目录时默认停止，更新已安装副本可加 `-Update`。可用 `-WhatIf` 预览或用 `-SkillsDirectory` 指定目标父目录。
 
-重新打开 Codex 会话后可以说「用 $nooklet-tasks 帮我记一条明天下午三点交报表的任务，由我负责」，或「把栖笺里交给 AI 的项目简报更新成进行中」。Skill 说明如何区分同名任务、按职责更新、处理冲突和核实结果，实际写入仍受 Agent 的本机权限限制。卸载时移除对应技能目录即可。
+重新打开 Codex 会话后可以说「用 $nooklet-tasks 帮我记一条明天下午三点交报表的任务，由我负责」，或「把 Nooklet 里交给 AI 的项目简报更新成进行中」。Skill 说明如何区分同名任务、按职责更新、处理冲突和核实结果，实际写入仍受 Agent 的本机权限限制。卸载时移除对应技能目录即可。
 
 ## 数据、升级与备份
 

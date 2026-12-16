@@ -202,7 +202,7 @@ void Window::settings(Canvas& c) {
     c.icon(Icon::archive,31,bodyY(325),ink,19);
     c.label(L"查看已归档任务",fieldBox(51,303,w-101,44),14);
     c.icon(Icon::forward,w-31,bodyY(325),secondary,16);
-    c.label(L"栖笺  v" + wide(NOOKLET_VERSION),rect(21,h-55,w-224,40),12,secondary);
+    c.label(L"Nooklet  v" + wide(NOOKLET_VERSION),rect(21,h-55,w-224,40),12,secondary);
 }
 
 Reminders Window::readReminders() const {

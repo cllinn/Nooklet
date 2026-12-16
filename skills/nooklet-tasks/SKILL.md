@@ -1,9 +1,9 @@
 ---
 name: nooklet-tasks
-description: 在 Windows 本机的栖笺（Nooklet）工作台中创建、查找、编辑、完成和恢复任务，或同步已委派给 AI 的任务进度。用于用户明确提到栖笺、Nooklet、该工作台任务，或当前工作已关联其任务 ID 时。一般性的写计划和提醒请求无需触发。
+description: 在 Windows 本机的 Nooklet中创建、查找、编辑、完成和恢复任务，或同步已委派给 AI 的任务进度。用于用户明确提到Nooklet、该应用中的任务，或当前工作已关联其任务 ID 时。一般性的写计划和提醒请求无需触发。
 ---
 
-# 栖笺任务
+# Nooklet 任务
 
 在 PowerShell 中把 `$cli` 设为可信的 `nooklet.exe` 完整路径。安装版位于本技能目录的 `bin\nooklet.exe`，解压版位于技能目录上两级，源码构建版位于项目的 `build\nooklet.exe`。也可使用用户指定的路径。先用 `& $cli --version` 确认能运行。继承现有的 `NOOKLET_HOME`，常规使用无需设置它。GUI 关闭也能更新。
 

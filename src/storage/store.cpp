@@ -76,7 +76,7 @@ std::int64_t scalar(sqlite3* db, const char* sql) {
 
 void initialize(sqlite3* db) {
     auto version = scalar(db, "PRAGMA user_version");
-    if (version > 1) throw std::runtime_error("请升级栖笺后再打开新版数据库");
+    if (version > 1) throw std::runtime_error("请升级 Nooklet 后再打开新版数据库");
     if (version == 1) return;
     // Two processes may be starting simultaneously, so check again inside the lock.
     exec(db, "BEGIN IMMEDIATE");

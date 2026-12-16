@@ -1,4 +1,4 @@
-# 栖笺 CLI 参考
+# Nooklet CLI 参考
 
 在 Windows x64 上直接使用 `nooklet.exe`。不依赖桌面进程。推荐 PowerShell 7，使用 UTF-8 处理输出。命令行中的时间按本地日历解释，日期和钟点之间可以用 `T` 或空格。
 

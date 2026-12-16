@@ -9,7 +9,7 @@ namespace nooklet::win {
 namespace {
 constexpr UINT trayEvent = WM_APP + 7;
 constexpr UINT_PTR clockTimer = 1, hideTimer = 2, undoTimer = 3, slideTimer = 4;
-constexpr auto appName = L"栖笺 · Nooklet";
+constexpr auto appName = L"Nooklet";
 constexpr UINT openItem = 1, quitItem = 2, pinItem = 3;
 
 void scheduleMinute(HWND hwnd) {
@@ -56,12 +56,12 @@ HWND Window::create(bool tray) {
                                                GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0));
     wc.lpszClassName = className.c_str();
     if (!RegisterClassExW(&wc) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-        throw std::runtime_error("无法注册栖笺窗口");
+        throw std::runtime_error("无法注册 Nooklet 窗口");
     RECT b = place.box;
     auto window = CreateWindowExW(WS_EX_TOOLWINDOW,className.c_str(),appName,
         WS_POPUP | WS_THICKFRAME | WS_SYSMENU | WS_CLIPCHILDREN,
         b.left, b.top, width(b), height(b), nullptr, nullptr, wc.hInstance, this);
-    if (!window) throw std::runtime_error("无法创建栖笺窗口");
+    if (!window) throw std::runtime_error("无法创建 Nooklet 窗口");
     initialize();
     return window;
 }
@@ -108,7 +108,7 @@ void Window::menu() {
     POINT p{};
     GetCursorPos(&p);
     auto popup = CreatePopupMenu();
-    AppendMenuW(popup,MF_STRING,openItem,L"常显栖笺");
+    AppendMenuW(popup,MF_STRING,openItem,L"常显 Nooklet");
     AppendMenuW(popup,MF_STRING | (place.pinned ? MF_CHECKED : 0),pinItem,L"窗口置顶");
     AppendMenuW(popup,MF_SEPARATOR,0,nullptr);
     AppendMenuW(popup,MF_STRING,quitItem,L"退出");
@@ -529,7 +529,7 @@ void Window::showError(const std::exception& e) {
     if (handlingError) return;
     handlingError = true;
     std::wstring message;
-    try { message = wide(e.what()); } catch (...) { message = L"出现意外错误，请重新打开栖笺。"; }
+    try { message = wide(e.what()); } catch (...) { message = L"出现意外错误，请重新打开 Nooklet。"; }
     MessageBoxW(hwnd,message.c_str(),appName,MB_ICONWARNING | MB_OK);
     handlingError = false;
     trackFold();

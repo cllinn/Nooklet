@@ -73,7 +73,7 @@ void Window::iconButton(Canvas& c, int x, int y, Action a, Icon glyph, bool acti
 void Window::header(Canvas& c) {
     if (page == Page::tasks) {
         c.icon(Icon::mark,28,28,ink,23,1.9f);
-        c.label(L"栖笺",rect(46,10,85,36),17,ink,true);
+        c.label(L"Nooklet",rect(46,10,85,36),17,ink,true);
         iconButton(c,w-94,28,Action::pin,Icon::pin,place.pinned);
         iconButton(c,w-61,28,Action::settings,Icon::sliders);
     } else {

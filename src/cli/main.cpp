@@ -10,7 +10,7 @@
 using namespace nooklet;
 namespace {
 using Strings = std::vector<std::string>;
-const char* help = R"(Nooklet )" NOOKLET_VERSION R"(  |  栖笺
+const char* help = R"(Nooklet )" NOOKLET_VERSION R"(
 nooklet add TITLE [fields]
 nooklet list [--view active|archive|all] [--owner user|ai] [--search TEXT]
 nooklet get ID

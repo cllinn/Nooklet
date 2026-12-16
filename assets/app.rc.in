@@ -10,7 +10,7 @@ BEGIN
   BLOCK "StringFileInfo" BEGIN
     BLOCK "000004b0" BEGIN
       VALUE "CompanyName", "Nooklet contributors\0"
-      VALUE "FileDescription", "栖笺 · Nooklet\0"
+      VALUE "FileDescription", "Nooklet\0"
       VALUE "FileVersion", "@PROJECT_VERSION@\0"
       VALUE "ProductName", "Nooklet\0"
       VALUE "ProductVersion", "@PROJECT_VERSION@\0"
