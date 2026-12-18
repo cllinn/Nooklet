@@ -23,12 +23,15 @@ void checkTime(Time t) {
 } // namespace
 
 Time now() {
-    const auto secondsSinceEpoch = std::time(nullptr);
+    return localTime(std::time(nullptr));
+}
+
+Time localTime(std::time_t instant) {
     std::tm tm{};
 #ifdef _WIN32
-    if (localtime_s(&tm, &secondsSinceEpoch)) throw std::runtime_error("无法读取系统时间");
+    if (localtime_s(&tm, &instant)) throw std::runtime_error("无法读取系统时间");
 #else
-    if (!localtime_r(&secondsSinceEpoch, &tm)) throw std::runtime_error("无法读取系统时间");
+    if (!localtime_r(&instant, &tm)) throw std::runtime_error("无法读取系统时间");
 #endif
     const auto date = year{1900 + tm.tm_year}/(tm.tm_mon + 1)/tm.tm_mday;
     return local_days{date} + hours{tm.tm_hour} + minutes{tm.tm_min};

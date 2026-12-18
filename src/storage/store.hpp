@@ -21,6 +21,8 @@ public:
     std::vector<Task> list(View view = View::active) const;
     Reminders reminders() const;
     void setReminders(const Reminders& options, const Reminders& expected);
+    std::string selectionShortcut() const;
+    void saveDesktopSettings(const Reminders& options, const Reminders& expected, const std::string& shortcut);
     std::string windowState() const;
     void saveWindowState(const std::string& value);
     std::int64_t dataVersion() const;

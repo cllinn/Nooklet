@@ -153,15 +153,19 @@ void exercise(const std::string& path, bool capture) {
     ui.click(ui.w()-48,117);
     ui.click(ui.w()-61,28);
     CHECK(ui.control(Field::lead));
+    CHECK(ui.control(Field::shortcut));
     ui.print(L"settings.png");
     SetWindowTextW(ui.control(Field::lead),L"25");
+    SetWindowTextW(ui.control(Field::shortcut),L"shift + ctrl + 9");
     ui.click(ui.w()-38,203);
     ui.click(ui.w()-65,ui.h()-34);
     CHECK(db.reminders().leadMinutes == 25 && !db.reminders().yellow);
+    CHECK(db.selectionShortcut() == "Ctrl + Shift + 9");
     db.setReminders({},db.reminders());
     SendMessageW(handle,refreshMessage,0,0);
     ui.click(ui.w()-61,28);
     SetWindowTextW(ui.control(Field::lead),L"50");
+    SetWindowTextW(ui.control(Field::shortcut),L"Ctrl + Alt + 8");
     ui.click(100,325);
     ui.hover(95,112);
     ui.print(L"archive.png");
@@ -169,10 +173,14 @@ void exercise(const std::string& path, bool capture) {
     CHECK(db.list(View::archive).empty() && db.list().size() == 1);
     ui.click(27,28);
     wchar_t pending[8]{};
+    wchar_t shortcutText[40]{};
     GetWindowTextW(ui.control(Field::lead),pending,8);
+    GetWindowTextW(ui.control(Field::shortcut),shortcutText,40);
     CHECK(std::wstring(pending) == L"50");
+    CHECK(std::wstring(shortcutText) == L"Ctrl + Alt + 8");
     ui.click(27,28);
     CHECK(db.reminders().leadMinutes == 30);
+    CHECK(db.selectionShortcut() == "Ctrl + Shift + 9");
 
     const auto today = floor<days>(now());
     auto add = [&](const char* text, Owner owner, Time due, State state) {

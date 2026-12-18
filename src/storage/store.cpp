@@ -76,8 +76,8 @@ std::int64_t scalar(sqlite3* db, const char* sql) {
 
 void initialize(sqlite3* db) {
     auto version = scalar(db, "PRAGMA user_version");
-    if (version > 2) throw std::runtime_error("请升级 Nooklet 后再打开新版数据库");
-    if (version == 2) return;
+    if (version > 3) throw std::runtime_error("请升级 Nooklet 后再打开新版数据库");
+    if (version == 3) return;
     // Two processes may be starting simultaneously, so check again inside the lock.
     exec(db, "BEGIN IMMEDIATE");
     if (scalar(db, "PRAGMA user_version") == 0) {
@@ -111,6 +111,12 @@ void initialize(sqlite3* db) {
         exec(db, R"sql(
             CREATE TABLE mail_imports(message_key TEXT PRIMARY KEY);
             PRAGMA user_version = 2;
+        )sql");
+    }
+    if (scalar(db, "PRAGMA user_version") == 2) {
+        exec(db, R"sql(
+            ALTER TABLE desktop ADD COLUMN selection_shortcut TEXT NOT NULL DEFAULT '';
+            PRAGMA user_version = 3;
         )sql");
     }
     exec(db, "COMMIT");
@@ -224,6 +230,25 @@ void Store::setReminders(const Reminders& opts, const Reminders& expected) {
     }
     q.next();
     if (!sqlite3_changes(db_)) throw Conflict("提醒设置已更改，请重新打开设置。");
+}
+
+std::string Store::selectionShortcut() const {
+    Query q(db_, "SELECT selection_shortcut FROM desktop WHERE id=1");
+    return q.next() ? q.text(0) : "";
+}
+
+void Store::saveDesktopSettings(const Reminders& options, const Reminders& expected, const std::string& shortcut) {
+    exec(db_, "BEGIN IMMEDIATE");
+    try {
+        if (options != expected) setReminders(options,expected);
+        Query q(db_, "UPDATE desktop SET selection_shortcut=? WHERE id=1");
+        q.bind(1, shortcut);
+        q.next();
+        exec(db_, "COMMIT");
+    } catch (...) {
+        sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
 }
 
 std::string Store::windowState() const {

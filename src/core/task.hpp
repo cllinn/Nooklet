@@ -1,6 +1,7 @@
 #pragma once
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -41,6 +42,7 @@ struct Conflict : std::runtime_error { using runtime_error::runtime_error; };
 struct Missing : std::runtime_error { using runtime_error::runtime_error; };
 
 Time now();
+Time localTime(std::time_t instant);
 Time parseTime(std::string_view text);
 int parseClock(std::string_view text);
 std::string formatTime(Time time);

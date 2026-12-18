@@ -46,6 +46,7 @@ $files = @(
     'docs\screenshots\settings.png','docs\screenshots\archive.png',
     'skills\nooklet-tasks\SKILL.md','skills\nooklet-tasks\agents\openai.yaml',
     'scripts\install-skill.ps1','scripts\mail-inbox.py','scripts\mail_inbox_ui.py','scripts\setup-mail-inference.ps1',
+    'scripts\local_model.py','scripts\selection_task.py',
     'docs\mail.md'
 )
 foreach ($file in $files) {

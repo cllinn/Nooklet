@@ -53,7 +53,7 @@ std::wstring forEditor(const std::string& text) {
 } // namespace
 
 int Window::formWidth() const { return page == Page::edit ? 334 : 316; }
-int Window::formHeight() const { return page == Page::edit ? 510 : 480; }
+int Window::formHeight() const { return page == Page::edit ? 510 : 540; }
 int Window::bodyY(int y) const {
     // Keep header and footer fixed when the monitor work area is short.
     const int ideal = formHeight();
@@ -94,6 +94,9 @@ void Window::makeFields() {
         auto picker = control(Field::previous,DTS_TIMEFORMAT,DATETIMEPICK_CLASSW);
         DateTime_SetFormat(picker,L"HH':'mm");
         setTime(picker, floor<days>(clock) + minutes{editing.prefs.previousDayMinute});
+        auto hotkey = control(Field::shortcut,ES_AUTOHSCROLL | ES_CENTER,L"EDIT");
+        SendMessageW(hotkey,EM_SETLIMITTEXT,40,0);
+        SetWindowTextW(hotkey,editing.shortcutText.c_str());
     }
     layoutFields();
     if (page == Page::edit) {
@@ -118,6 +121,8 @@ void Window::layoutFields() {
             area = rect(w-130,bodyY(138)-11,58,22); EnableWindow(child,editing.prefs.red); break;
         case Field::previous:
             area = fieldBox(w-121,235,101,33); EnableWindow(child,editing.prefs.yellow); break;
+        case Field::shortcut:
+            area = rect(w-205,bodyY(426)-11,177,22); break;
         }
         SendMessageW(child,WM_SETFONT,reinterpret_cast<WPARAM>(fonts.get(unit(size),false)),TRUE);
         SetWindowPos(child,nullptr,unit(area.left),unit(area.top),unit(width(area)),unit(height(area)),
@@ -208,6 +213,11 @@ void Window::settings(Canvas& c) {
     c.icon(Icon::list,31,bodyY(373),ink,19);
     c.label(L"邮箱收件",fieldBox(51,351,w-101,44),14);
     c.icon(Icon::forward,w-31,bodyY(373),secondary,16);
+    c.line(20,bodyY(400),w-20,bodyY(400),line);
+    c.label(L"划词快捷键",fieldBox(21,409,84,34),14);
+    fieldFrame(c,fieldBox(w-213,409,193,34),editing.controls.at(Field::shortcut));
+    c.label(useTray && !selectionHotkeyId ? L"当前快捷键未生效，请更换" : L"输入至少两个修饰键，再加一个字母或数字",
+            fieldBox(21,446,w-42,21),12,secondary);
     c.label(L"Nooklet  v" + wide(NOOKLET_VERSION),rect(21,h-55,w-224,40),12,secondary);
 }
 
@@ -221,6 +231,40 @@ Reminders Window::readReminders() const {
     settings.previousDayMinute = static_cast<int>((previousAt-floor<days>(previousAt)).count());
     validate(settings);
     return settings;
+}
+
+std::wstring Window::readShortcutText() const {
+    return contents(editing.controls.at(Field::shortcut));
+}
+
+void Window::commitSettings() {
+    const auto settings = readReminders();
+    const auto proposed = parseShortcut(readShortcutText());
+    if (proposed == selectionShortcut) {
+        if (settings != editing.original) db.setReminders(settings,editing.original);
+        if (useTray && !selectionHotkeyId && RegisterHotKey(hwnd,1,proposed.modifiers | MOD_NOREPEAT,proposed.key)) {
+            selectionHotkeyId = 1;
+            updateTrayShortcut();
+        }
+        return;
+    }
+
+    // Keep the current registration until the replacement is registered and saved.
+    const int replacementId = selectionHotkeyId == 1 ? 2 : 1;
+    if (useTray && !RegisterHotKey(hwnd,replacementId,proposed.modifiers | MOD_NOREPEAT,proposed.key)) {
+        SetFocus(editing.controls.at(Field::shortcut));
+        throw Invalid("这个快捷键不可用，可能已被其他程序占用。请选择另一组按键。");
+    }
+    try {
+        db.saveDesktopSettings(settings,editing.original,utf8(formatShortcut(proposed)));
+    } catch (...) {
+        if (useTray) UnregisterHotKey(hwnd,replacementId);
+        throw;
+    }
+    if (selectionHotkeyId) UnregisterHotKey(hwnd,selectionHotkeyId);
+    selectionHotkeyId = useTray ? replacementId : 0;
+    selectionShortcut = proposed;
+    if (useTray) updateTrayShortcut();
 }
 
 void Window::commitForm() {
@@ -241,8 +285,7 @@ void Window::commitForm() {
         if (progressText != forEditor(task.progress)) task.progress = utf8(progressText);
         db.put(task);
     } else if (page == Page::settings) {
-        auto settings = readReminders();
-        if (settings != editing.original) db.setReminders(settings,editing.original);
+        commitSettings();
     }
     choosePage(Page::tasks);
 }

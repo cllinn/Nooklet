@@ -2,6 +2,7 @@
 #include "storage/store.hpp"
 #include "windows/paint.hpp"
 #include "windows/platform.hpp"
+#include "windows/selection.hpp"
 #include <commctrl.h>
 #include <chrono>
 #include <shellapi.h>
@@ -25,14 +26,20 @@ struct Button {
     Target target;
 };
 
-enum Field : int { title = 101, created, due, progress, lead, previous };
+enum Field : int { title = 101, created, due, progress, lead, previous, shortcut };
 
 struct Draft {
     Task task;
     bool undated = false;
     Reminders prefs;
     Reminders original;
+    std::wstring shortcutText;
     std::map<Field, HWND> controls;
+};
+
+struct SettingsDraft {
+    Reminders prefs, original;
+    std::wstring shortcutText;
 };
 
 struct DockSlide {
@@ -63,6 +70,10 @@ private:
     LRESULT event(UINT, WPARAM, LPARAM);
     void initialize();
     void setTray(bool add);
+    void updateTrayShortcut();
+    void selectionNotice(const std::wstring& text, DWORD icon) const;
+    void startSelection();
+    void finishSelection();
     void menu();
     void openWidget();
     void show();
@@ -94,7 +105,9 @@ private:
     void cancelFold();
     void showError(const std::exception& e);
     void commitForm();
+    void commitSettings();
     Reminders readReminders() const;
+    std::wstring readShortcutText() const;
     void makeFields();
     void layoutFields();
     void clearFields();
@@ -131,7 +144,7 @@ private:
     std::int64_t knownVersion = 0;
     Page page = Page::tasks;
     Draft editing;
-    std::optional<std::pair<Reminders, Reminders>> settingsDraft;
+    std::optional<SettingsDraft> settingsDraft;
     Fonts fonts;
     std::vector<Button> targets;
     Target hot{}, pressed{};
@@ -151,6 +164,9 @@ private:
     bool trackingMouse{}, changedBySizing{}, trackingThumb{}, foldPending{};
     UINT taskbarCreated{};
     NOTIFYICONDATAW trayData{};
+    std::future<Task> pendingSelection;
+    Shortcut selectionShortcut;
+    int selectionHotkeyId{};
 };
 
 class GraphicsSession {

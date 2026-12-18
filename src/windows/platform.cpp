@@ -57,6 +57,22 @@ std::wstring instanceName(std::string_view path) {
     return L"Nooklet.Desktop." + std::to_wstring(hash);
 }
 
+std::filesystem::path programDirectory() {
+    std::wstring module(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
+    if (!length || length >= module.size()) throw std::runtime_error("无法定位 Nooklet 程序目录");
+    module.resize(length);
+    return std::filesystem::path(module).parent_path();
+}
+
+std::filesystem::path scriptPath(const wchar_t* name) {
+    namespace fs = std::filesystem;
+    const auto folder = programDirectory();
+    auto script = folder / L"scripts" / name;
+    if (!fs::is_regular_file(script)) script = folder.parent_path() / L"scripts" / name;
+    return script;
+}
+
 void notifyDesktop(std::string_view path) {
     if (auto hwnd = FindWindowW(instanceName(path).c_str(), nullptr))
         PostMessageW(hwnd, refreshMessage, 0, 0);

@@ -20,11 +20,12 @@ if(MSVC AND CMAKE_GENERATOR MATCHES "Ninja")
     "${CMAKE_CURRENT_SOURCE_DIR}/src/windows/window.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/windows/paint.hpp"
     "${CMAKE_CURRENT_SOURCE_DIR}/src/windows/geometry.hpp"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src/windows/platform.hpp")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/windows/platform.hpp"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/windows/selection.hpp")
   set_property(SOURCE src/core/task.cpp src/storage/store.cpp src/cli/main.cpp
     src/windows/main.cpp src/windows/platform.cpp src/windows/window.cpp
     src/windows/list.cpp src/windows/geometry.cpp src/windows/paint.cpp
-    src/windows/form.cpp tests/desktop_tests.cpp tests/core_tests.cpp
+    src/windows/form.cpp src/windows/selection.cpp tests/desktop_tests.cpp tests/core_tests.cpp
     tests/store_tests.cpp tests/windows_smoke.cpp APPEND PROPERTY OBJECT_DEPENDS "${headers}")
   set_property(SOURCE tests/desktop_tests.cpp tests/core_tests.cpp tests/store_tests.cpp
     tests/windows_smoke.cpp APPEND PROPERTY OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/tests/check.hpp")
@@ -47,9 +48,9 @@ if(WIN32)
   add_executable(nooklet src/cli/main.cpp "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
   target_link_libraries(nooklet PRIVATE nooklet_windows)
   add_library(desktop_ui src/windows/geometry.cpp src/windows/paint.cpp
-    src/windows/list.cpp src/windows/form.cpp src/windows/window.cpp)
+    src/windows/list.cpp src/windows/form.cpp src/windows/window.cpp src/windows/selection.cpp)
   target_link_libraries(desktop_ui PUBLIC nooklet_windows
-    PRIVATE comctl32 dwmapi gdiplus shcore)
+    PRIVATE comctl32 dwmapi gdiplus shcore ole32 oleaut32)
   add_executable(NookletDesktop WIN32 src/windows/main.cpp assets/nooklet.manifest
     "${CMAKE_CURRENT_BINARY_DIR}/app.rc")
   target_link_libraries(NookletDesktop PRIVATE desktop_ui)

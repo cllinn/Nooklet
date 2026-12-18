@@ -9,7 +9,7 @@
 namespace nooklet::win {
 namespace {
 constexpr UINT trayEvent = WM_APP + 7;
-constexpr UINT_PTR clockTimer = 1, hideTimer = 2, undoTimer = 3, slideTimer = 4;
+constexpr UINT_PTR clockTimer = 1, hideTimer = 2, undoTimer = 3, slideTimer = 4, selectionTimer = 5;
 constexpr auto appName = L"Nooklet";
 constexpr UINT openItem = 1, quitItem = 2, pinItem = 3;
 
@@ -26,21 +26,14 @@ bool containsMouse(RECT area) {
 }
 
 void openMailInbox(HWND parent) {
-    namespace fs = std::filesystem;
-    std::wstring module(32768, L'\0');
-    const DWORD length = GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
-    if (!length || length >= module.size()) throw std::runtime_error("无法定位 Nooklet 程序目录");
-    module.resize(length);
-    const auto folder = fs::path(module).parent_path();
-    auto script = folder / L"scripts" / L"mail-inbox.py";
-    if (!fs::is_regular_file(script)) script = folder.parent_path() / L"scripts" / L"mail-inbox.py";
-    if (!fs::is_regular_file(script)) throw Invalid("没有找到邮箱收件脚本，请检查 Nooklet 文件是否完整。");
+    const auto script = scriptPath(L"mail-inbox.py");
+    if (!std::filesystem::is_regular_file(script)) throw Invalid("没有找到邮箱收件脚本，请检查 Nooklet 文件是否完整。");
     std::wstring python(32768, L'\0');
     const DWORD found = SearchPathW(nullptr,L"pythonw.exe",nullptr,static_cast<DWORD>(python.size()),python.data(),nullptr);
     if (!found || found >= python.size())
         throw Invalid("邮箱收件需要 Python 3.11 或更新版本，请安装含 Tkinter 的 Python 并加入 PATH。");
     const auto args = L"\"" + script.native() + L"\" gui";
-    if (reinterpret_cast<INT_PTR>(ShellExecuteW(parent,L"open",python.c_str(),args.c_str(),folder.c_str(),SW_SHOWNORMAL)) <= 32)
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(parent,L"open",python.c_str(),args.c_str(),programDirectory().c_str(),SW_SHOWNORMAL)) <= 32)
         throw std::runtime_error("无法打开邮箱收件窗口");
 }
 
@@ -63,7 +56,10 @@ GraphicsSession::GraphicsSession() {
 GraphicsSession::~GraphicsSession() { Gdiplus::GdiplusShutdown(token); }
 
 Window::Window(const std::string& path)
-    : className(instanceName(path)), db(path), place(restorePlacement(db.windowState())) {}
+    : className(instanceName(path)), db(path), place(restorePlacement(db.windowState())) {
+    const auto saved = db.selectionShortcut();
+    if (!saved.empty()) selectionShortcut = parseShortcut(wide(saved));
+}
 
 HWND Window::create(bool tray) {
     useTray = tray;
@@ -102,7 +98,10 @@ void Window::initialize() {
     reload();
     if (useTray) {
         taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
+        if (RegisterHotKey(hwnd,1,selectionShortcut.modifiers | MOD_NOREPEAT,selectionShortcut.key)) selectionHotkeyId = 1;
         setTray(true);
+        if (!selectionHotkeyId)
+            selectionNotice(L"无法注册 " + formatShortcut(selectionShortcut) + L"。请在设置中更换划词快捷键。",NIIF_WARNING);
     }
     scheduleMinute(hwnd);
     placeWindow();
@@ -116,12 +115,64 @@ void Window::setTray(bool add) {
     trayData.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
     trayData.uCallbackMessage = trayEvent;
     trayData.hIcon = reinterpret_cast<HICON>(GetClassLongPtrW(hwnd,GCLP_HICONSM));
-    wcscpy_s(trayData.szTip,appName);
+    updateTrayShortcut();
     if (add) {
         trayReady = Shell_NotifyIconW(NIM_ADD,&trayData) != FALSE;
         configureTips();
     }
     else if (trayReady) { Shell_NotifyIconW(NIM_DELETE,&trayData); trayReady = false; }
+}
+
+void Window::updateTrayShortcut() {
+    const auto tip = selectionHotkeyId ? L"Nooklet · 划词加入待办  " + formatShortcut(selectionShortcut) :
+                     L"Nooklet · 划词快捷键未生效";
+    wcsncpy_s(trayData.szTip,tip.c_str(),_TRUNCATE);
+    if (trayReady) {
+        auto update = trayData;
+        update.uFlags = NIF_TIP;
+        Shell_NotifyIconW(NIM_MODIFY,&update);
+    }
+}
+
+void Window::selectionNotice(const std::wstring& text, DWORD icon) const {
+    auto notice = trayData;
+    notice.uFlags = NIF_INFO;
+    notice.dwInfoFlags = icon | NIIF_NOSOUND;
+    wcscpy_s(notice.szInfoTitle,L"Nooklet · 划词加入待办");
+    wcsncpy_s(notice.szInfo,text.c_str(),_TRUNCATE);
+    if (!trayReady || !Shell_NotifyIconW(NIM_MODIFY,&notice)) {
+        if (icon == NIIF_WARNING) MessageBoxW(hwnd,text.c_str(),appName,MB_ICONWARNING | MB_OK);
+    }
+}
+
+void Window::startSelection() {
+    if (pendingSelection.valid()) return;
+    const auto foreground = GetForegroundWindow();
+    const auto capturedAt = std::time(nullptr);
+    if (!SetTimer(hwnd,selectionTimer,100,nullptr))
+        throw std::runtime_error("无法启动划词提取");
+    try {
+        pendingSelection = selectionTask(foreground,capturedAt);
+    } catch (...) {
+        KillTimer(hwnd,selectionTimer);
+        throw;
+    }
+    selectionNotice(L"正在读取选区并分析待办…",NIIF_INFO);
+}
+
+void Window::finishSelection() {
+    if (!pendingSelection.valid() || pendingSelection.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
+        return;
+    KillTimer(hwnd,selectionTimer);
+    Task task;
+    try {
+        task = db.put(pendingSelection.get());
+    } catch (const std::exception& error) {
+        selectionNotice(wide(error.what()),NIIF_WARNING);
+        return;
+    }
+    selectionNotice(L"已加入待办  " + wide(task.title) + L"\n截止  " + wide(formatTime(*task.due)),NIIF_INFO);
+    reload();
 }
 
 void Window::menu() {
@@ -372,7 +423,7 @@ void Window::resetGeometry() {
 void Window::choosePage(Page next, const Task* t) {
     Task copy = t ? *t : draft(now());
     if (page == Page::settings && next == Page::archive) {
-        settingsDraft = std::make_pair(readReminders(),editing.original);
+        settingsDraft = SettingsDraft{readReminders(),editing.original,readShortcutText()};
     } else if (next != Page::settings) settingsDraft.reset();
     recent.reset();
     KillTimer(hwnd,undoTimer);
@@ -388,9 +439,11 @@ void Window::choosePage(Page next, const Task* t) {
         editing.task = copy;
         editing.undated = !copy.due;
         editing.prefs = editing.original = prefs;
+        editing.shortcutText = formatShortcut(selectionShortcut);
         if (next == Page::settings && settingsDraft) {
-            editing.prefs = settingsDraft->first;
-            editing.original = settingsDraft->second;
+            editing.prefs = settingsDraft->prefs;
+            editing.original = settingsDraft->original;
+            editing.shortcutText = settingsDraft->shortcutText;
             settingsDraft.reset();
         }
     }
@@ -754,6 +807,7 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
         return TRUE;
     case WM_TIMER:
         if (wp == slideTimer) advanceSlide();
+        else if (wp == selectionTimer) finishSelection();
         else if (wp == clockTimer) {
             clock = now();
             scheduleMinute(hwnd);
@@ -767,6 +821,9 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
             recent.reset();
             redraw();
         }
+        return 0;
+    case WM_HOTKEY:
+        if (selectionHotkeyId && wp == static_cast<WPARAM>(selectionHotkeyId)) startSelection();
         return 0;
     case refreshMessage: reload(); return 0;
     case showMessage: openWidget(); return 0;
@@ -782,6 +839,8 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
         return 0;
     case WM_DESTROY:
         KillTimer(hwnd,slideTimer);
+        KillTimer(hwnd,selectionTimer);
+        if (selectionHotkeyId) UnregisterHotKey(hwnd,selectionHotkeyId);
         slide.clear();
         if (tooltip) DestroyWindow(tooltip);
         tooltip = nullptr;
