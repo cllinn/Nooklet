@@ -4,6 +4,7 @@
 #include <objidl.h>
 #include <gdiplus.h>
 #include <algorithm>
+#include <filesystem>
 
 namespace nooklet::win {
 namespace {
@@ -22,6 +23,25 @@ void scheduleMinute(HWND hwnd) {
 bool containsMouse(RECT area) {
     POINT pt{};
     return GetCursorPos(&pt) && PtInRect(&area,pt);
+}
+
+void openMailInbox(HWND parent) {
+    namespace fs = std::filesystem;
+    std::wstring module(32768, L'\0');
+    const DWORD length = GetModuleFileNameW(nullptr,module.data(),static_cast<DWORD>(module.size()));
+    if (!length || length >= module.size()) throw std::runtime_error("无法定位 Nooklet 程序目录");
+    module.resize(length);
+    const auto folder = fs::path(module).parent_path();
+    auto script = folder / L"scripts" / L"mail-inbox.py";
+    if (!fs::is_regular_file(script)) script = folder.parent_path() / L"scripts" / L"mail-inbox.py";
+    if (!fs::is_regular_file(script)) throw Invalid("没有找到邮箱收件脚本，请检查 Nooklet 文件是否完整。");
+    std::wstring python(32768, L'\0');
+    const DWORD found = SearchPathW(nullptr,L"pythonw.exe",nullptr,static_cast<DWORD>(python.size()),python.data(),nullptr);
+    if (!found || found >= python.size())
+        throw Invalid("邮箱收件需要 Python 3.11 或更新版本，请安装含 Tkinter 的 Python 并加入 PATH。");
+    const auto args = L"\"" + script.native() + L"\" gui";
+    if (reinterpret_cast<INT_PTR>(ShellExecuteW(parent,L"open",python.c_str(),args.c_str(),folder.c_str(),SW_SHOWNORMAL)) <= 32)
+        throw std::runtime_error("无法打开邮箱收件窗口");
 }
 
 LRESULT resizeBorder(POINT pt, const RECT& a, int size) {
@@ -439,6 +459,7 @@ void Window::action(Target target) {
     case Action::add: choosePage(Page::edit); break;
     case Action::settings: choosePage(Page::settings); break;
     case Action::archive: choosePage(Page::archive); break;
+    case Action::mailInbox: openMailInbox(hwnd); break;
     case Action::back:
     case Action::cancel: choosePage(page == Page::archive ? Page::settings : Page::tasks); break;
     case Action::close: SendMessageW(hwnd,WM_CLOSE,0,0); break;

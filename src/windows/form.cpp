@@ -53,7 +53,7 @@ std::wstring forEditor(const std::string& text) {
 } // namespace
 
 int Window::formWidth() const { return page == Page::edit ? 334 : 316; }
-int Window::formHeight() const { return page == Page::edit ? 510 : 432; }
+int Window::formHeight() const { return page == Page::edit ? 510 : 480; }
 int Window::bodyY(int y) const {
     // Keep header and footer fixed when the monitor work area is short.
     const int ideal = formHeight();
@@ -202,6 +202,12 @@ void Window::settings(Canvas& c) {
     c.icon(Icon::archive,31,bodyY(325),ink,19);
     c.label(L"查看已归档任务",fieldBox(51,303,w-101,44),14);
     c.icon(Icon::forward,w-31,bodyY(325),secondary,16);
+    auto inbox = fieldBox(12,350,w-24,46);
+    addTarget(inbox,Action::mailInbox);
+    if (hot.action == Action::mailInbox) c.round(inbox,10,hover);
+    c.icon(Icon::list,31,bodyY(373),ink,19);
+    c.label(L"邮箱收件",fieldBox(51,351,w-101,44),14);
+    c.icon(Icon::forward,w-31,bodyY(373),secondary,16);
     c.label(L"Nooklet  v" + wide(NOOKLET_VERSION),rect(21,h-55,w-224,40),12,secondary);
 }
 

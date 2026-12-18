@@ -93,6 +93,32 @@ def write_json(path, value):
         temporary.unlink(missing_ok=True)
 
 
+def mail_config(address, host, port, username, folder):
+    address, host, username, folder = (value.strip() for value in (address, host, username or "", folder))
+    if not re.fullmatch(r"[^\s@]+@[^\s@]+", address):
+        raise ValueError("请输入完整邮箱地址")
+    if not re.fullmatch(r"[A-Za-z0-9.-]+", host):
+        raise ValueError("请输入公司提供的 IMAP 主机名")
+    try:
+        port = int(port)
+    except ValueError:
+        port = 0
+    if not 1 <= port <= 65535:
+        raise ValueError("端口必须是 1 到 65535 之间的整数")
+    username = username or address
+    if not all(value and value.isascii() and not any(ord(c) < 32 for c in value)
+               for value in (username, folder)):
+        raise ValueError("请输入有效的 ASCII 登录名和文件夹名")
+    return dict(address=address, host=host.lower(), port=port, username=username, folder=folder)
+
+
+def save_mail_config(values):
+    path = home() / "mail-config.json"
+    with lock_mailbox(path.parent):
+        write_json(path, values)
+    return path
+
+
 @contextlib.contextmanager
 def lock_mailbox(folder):
     import msvcrt
@@ -319,8 +345,8 @@ def mailbox(config, password):
         if "UTF8=ACCEPT" in client.capabilities and "ENABLE" in client.capabilities:
             required_ok(client.enable("UTF8=ACCEPT"))
         folder = config["folder"].replace("\\", "\\\\").replace('"', '\\"')
-        required_ok(client.select(f'"{folder}"', readonly=True))
-        yield client
+        count = required_ok(client.select(f'"{folder}"', readonly=True))
+        yield client, int(count[0] or 0)
 
 
 def imap_number(client, name):
@@ -343,6 +369,41 @@ def fetch_message(client, uid):
             _, raw = item
             return raw if len(raw) <= MAX_MAIL_BYTES else b""
     return None
+
+
+def recent_headers(config, password, limit=10):
+    with mailbox(config, password) as (client, count):
+        validity = imap_number(client, "UIDVALIDITY")
+        if not count:
+            return validity, []
+        start = max(1, count - limit + 1)
+        data = required_ok(client.fetch(f"{start}:{count}", "(UID BODY.PEEK[HEADER.FIELDS (SUBJECT FROM DATE)])"))
+        rows = []
+        for index, item in enumerate(data):
+            if not isinstance(item, tuple):
+                continue
+            metadata, raw = item
+            uid = re.search(rb"\bUID (\d+)\b", metadata)
+            if not uid and index + 1 < len(data) and isinstance(data[index + 1], bytes):
+                uid = re.match(rb"\s*UID (\d+)\b", data[index + 1])
+            if not uid:
+                continue
+            headers = BytesParser(policy=email.policy.default).parsebytes(raw, headersonly=True)
+            rows.append((int(uid[1]), *(single_line(str(headers.get(name, "")))[:240]
+                                        for name in ("Subject", "From", "Date"))))
+        return validity, sorted(rows, reverse=True)
+
+
+def preview_message(config, password, validity, uid):
+    with mailbox(config, password) as (client, _):
+        if imap_number(client, "UIDVALIDITY") != validity:
+            raise ValueError("收件箱标识已变化，请重新读取邮件列表")
+        raw = fetch_message(client, uid)
+    if raw is None:
+        raise ValueError("该邮件已移走或删除，请刷新列表")
+    if not raw:
+        raise ValueError("该邮件超过 2 MiB，已跳过正文")
+    return raw
 
 
 def cli(args, *command, stdin=b""):
@@ -373,7 +434,7 @@ def synchronize(args, config, password, model):
     cursor_path = home() / "mail-cursor.json"
     current = read_json(cursor_path) if cursor_path.exists() else {}
     mailbox_key = [config[key] for key in ("host", "port", "username", "folder")]
-    with mailbox(config, password) as client:
+    with mailbox(config, password) as (client, _):
         validity = imap_number(client, "UIDVALIDITY")
         next_uid = imap_number(client, "UIDNEXT")
         if current.get("mailbox") == mailbox_key and current.get("validity") == validity:
@@ -415,6 +476,7 @@ def arguments():
     parser.add_argument("--device", help="llama-server --list-devices 显示的设备标识")
     parser.add_argument("--cpu", action="store_true")
     commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("gui", help="打开邮箱配置与只读预览窗口")
     configure = commands.add_parser("configure", help="保存公司 IMAP 连接字段")
     configure.add_argument("--address", required=True)
     configure.add_argument("--host", required=True)
@@ -436,6 +498,17 @@ def arguments():
 
 def main():
     args = arguments()
+    if args.command == "gui":
+        try:
+            from mail_inbox_ui import run
+
+            run(args, sys.modules[__name__])
+        except (ImportError, RuntimeError) as error:
+            from ctypes import windll
+
+            windll.user32.MessageBoxW(None, f"无法启动邮箱窗口。请确认 Python 安装了 Tkinter。\n\n{error}",
+                                      "Nooklet", 0x10)
+        return
     if args.command == "extract":
         if args.file.stat().st_size > MAX_MAIL_BYTES:
             raise ValueError(".eml 超过 2 MiB")
@@ -445,18 +518,8 @@ def main():
 
     config_path = home() / "mail-config.json"
     if args.command == "configure":
-        if not re.fullmatch(r"[^\s@]+@[^\s@]+", args.address):
-            raise ValueError("邮箱地址无效")
-        if not re.fullmatch(r"[A-Za-z0-9.-]+", args.host) or not args.folder.isascii():
-            raise ValueError("请输入 IMAP 主机名和 ASCII 文件夹名")
-        values = {"address": args.address, "host": args.host.lower(), "port": args.port,
-                  "username": args.username or args.address, "folder": args.folder}
-        if not all(value and value.isascii() and not any(ord(c) < 32 for c in value)
-                   for value in (values["username"], values["folder"])):
-            raise ValueError("IMAP 用户名或文件夹无效")
-        with lock_mailbox(home()):
-            write_json(config_path, values)
-        emit({"configured": True, "path": str(config_path)})
+        values = mail_config(args.address, args.host, args.port, args.username, args.folder)
+        emit({"configured": True, "path": str(save_mail_config(values))})
         return
 
     config = read_json(config_path)
@@ -483,8 +546,10 @@ def main():
 
 
 if __name__ == "__main__":
-    sys.stdout.reconfigure(encoding="utf-8")
-    sys.stderr.reconfigure(encoding="utf-8")
+    if sys.stdout:
+        sys.stdout.reconfigure(encoding="utf-8")
+    if sys.stderr:
+        sys.stderr.reconfigure(encoding="utf-8")
     try:
         main()
     except KeyboardInterrupt:

@@ -13,7 +13,7 @@ namespace nooklet::win {
 enum class Page { tasks, edit, settings, archive };
 enum class Action {
     none, back, pin, settings, close, add, row, done, restore, save, cancel,
-    user, ai, todo, doing, undated, mute, red, yellow, archive, undo, scrollbar, exitApp
+    user, ai, todo, doing, undated, mute, red, yellow, archive, undo, scrollbar, exitApp, mailInbox
 };
 struct Target {
     Action action = Action::none;
