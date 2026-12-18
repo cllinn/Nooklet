@@ -76,8 +76,8 @@ std::int64_t scalar(sqlite3* db, const char* sql) {
 
 void initialize(sqlite3* db) {
     auto version = scalar(db, "PRAGMA user_version");
-    if (version > 1) throw std::runtime_error("请升级 Nooklet 后再打开新版数据库");
-    if (version == 1) return;
+    if (version > 2) throw std::runtime_error("请升级 Nooklet 后再打开新版数据库");
+    if (version == 2) return;
     // Two processes may be starting simultaneously, so check again inside the lock.
     exec(db, "BEGIN IMMEDIATE");
     if (scalar(db, "PRAGMA user_version") == 0) {
@@ -105,6 +105,12 @@ void initialize(sqlite3* db) {
             CREATE TABLE desktop(id INTEGER PRIMARY KEY CHECK(id = 1), rect TEXT NOT NULL);
             INSERT INTO desktop VALUES(1,'');
             PRAGMA user_version = 1;
+        )sql");
+    }
+    if (scalar(db, "PRAGMA user_version") == 1) {
+        exec(db, R"sql(
+            CREATE TABLE mail_imports(message_key TEXT PRIMARY KEY);
+            PRAGMA user_version = 2;
         )sql");
     }
     exec(db, "COMMIT");
@@ -150,6 +156,33 @@ Task Store::put(Task task) {
     if (insert) task.id = sqlite3_last_insert_rowid(db_);
     task.revision = insert ? 1 : task.revision + 1;
     return task;
+}
+
+bool Store::hasMailImport(const std::string& messageKey) const {
+    Query query(db_, "SELECT 1 FROM mail_imports WHERE message_key=?");
+    query.bind(1, messageKey);
+    return query.next();
+}
+
+bool Store::importMail(const std::string& messageKey, const std::vector<Task>& tasks) {
+    exec(db_, "BEGIN IMMEDIATE");
+    try {
+        Query insert(db_, "INSERT OR IGNORE INTO mail_imports(message_key) VALUES(?)");
+        insert.bind(1, messageKey);
+        insert.next();
+        const bool imported = sqlite3_changes(db_) != 0;
+        if (imported) {
+            for (const auto& task : tasks) {
+                if (task.id || task.revision) throw Invalid("邮件只可创建新任务");
+                put(task);
+            }
+        }
+        exec(db_, "COMMIT");
+        return imported;
+    } catch (...) {
+        sqlite3_exec(db_, "ROLLBACK", nullptr, nullptr, nullptr);
+        throw;
+    }
 }
 
 Task Store::get(Id id) const {

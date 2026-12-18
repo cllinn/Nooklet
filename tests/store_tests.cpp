@@ -55,7 +55,19 @@ int main() try {
         b.saveWindowState("-301 120 400 500");
         CHECK(a.windowState() == "-301 120 400 500");
     }
-    { Store reopened(path); CHECK(reopened.list().size() == 3); }
+    {
+        Store reopened(path);
+        CHECK(reopened.list().size() == 3);
+        auto task = draft(parseTime("2026-12-14T16:50"));
+        task.title = "邮件任务";
+        auto invalid = task;
+        invalid.title.clear();
+        throws<Invalid>([&] { reopened.importMail("message", {task, invalid}); });
+        CHECK(!reopened.hasMailImport("message") && reopened.list().size() == 3);
+        CHECK(reopened.importMail("message", {task}));
+        CHECK(!reopened.importMail("message", {task}));
+        CHECK(reopened.hasMailImport("message") && reopened.list().size() == 4);
+    }
     fs::remove(path);
     std::cout << "SQLite persistence and conflict checks passed.\n";
     return 0;

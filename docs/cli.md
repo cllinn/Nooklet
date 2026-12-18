@@ -29,6 +29,8 @@ if ($LASTEXITCODE) { throw '进度未保存' }
 | `restore ID [--if-revision N]` | 从归档恢复为待办并清空实际完成时间 |
 | `settings` | 读取全局提醒设置 |
 | `settings [--red on\|off] [--lead N] [--yellow on\|off] [--previous HH:mm]` | 修改给出的全局设置 |
+| `mail-seen SHA256` | 查询邮件标识是否已处理 |
+| `mail-import SHA256` | 从标准输入读取 UTF-8 任务行，原子提交邮件及任务 |
 | `--help` / `--version` | 输出纯文本帮助或版本 |
 
 ## 任务字段
@@ -78,3 +80,5 @@ if ($LASTEXITCODE) { throw '进度未保存' }
 | 4 | 版本或任务状态冲突 |
 
 错误示例为 `{"code":3,"error":"找不到任务 #99"}`。桌面端会收到变更通知，系统隔离导致通知无法送达时，每分钟复查数据库版本。
+
+邮件导入每行依次为任务标题、可空的本地截止时间和原文摘录，以制表符分隔。同一个小写 SHA-256 标识只导入一次，空输入会记录已完成检查的无任务邮件。日常收件使用 [邮件同步工具](mail.md)。

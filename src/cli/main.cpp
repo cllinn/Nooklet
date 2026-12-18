@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdio>
+#include <iostream>
 #include <map>
 #include <utility>
 #include <vector>
@@ -18,6 +19,8 @@ nooklet update ID [fields] [--if-revision N]
 nooklet done ID [--if-revision N]
 nooklet restore ID [--if-revision N]
 nooklet settings [--red on|off] [--lead 0..1440] [--yellow on|off] [--previous HH:mm]
+nooklet mail-seen SHA256
+nooklet mail-import SHA256 < UTF8_TASK_ROWS
 
 Fields: --title TEXT (update only), --created TIME, --due TIME|none, --owner user|ai,
         --state todo|doing, --progress TEXT, --clear-progress, --mute on|off
@@ -137,10 +140,48 @@ void fields(Task& t, Options& opts) {
     if (auto v = opts.take("--mute")) t.muted = switchValue(*v);
 }
 
+std::string mailCommand(const Strings& args, const std::string& path, Store& db) {
+    if (args.size() != 2 || args[1].size() != 64 ||
+        args[1].find_first_not_of("0123456789abcdef") != std::string::npos)
+        throw Invalid("需要小写 SHA-256 邮件标识");
+    const auto& key = args[1];
+    if (args[0] == "mail-seen")
+        return std::string("{\"seen\":") + boolean(db.hasMailImport(key)) + "}";
+
+    // Each UTF-8 line contains a title, optional local deadline and source excerpt.
+    std::vector<Task> tasks;
+    const auto created = now();
+    std::string line;
+    while (std::getline(std::cin, line)) {
+        const auto titleEnd = line.find('\t');
+        const auto dueEnd = titleEnd == std::string::npos ? titleEnd : line.find('\t', titleEnd + 1);
+        if (tasks.size() >= 8 || line.size() > 8192 || dueEnd == std::string::npos ||
+            dueEnd + 1 == line.size())
+            throw Invalid("邮件任务行无效");
+        auto task = draft(created);
+        const auto due = line.substr(titleEnd + 1, dueEnd - titleEnd - 1);
+        task.due = due.empty() ? std::optional<Time>{} : parseTime(due);
+        task.title = line.substr(0, titleEnd);
+        task.progress = line.substr(dueEnd + 1);
+        validate(task);
+        tasks.push_back(std::move(task));
+    }
+    if (!std::cin.eof()) throw std::runtime_error("无法读取邮件任务");
+    const bool added = db.importMail(key, tasks);
+    if (added && !tasks.empty()) win::notifyDesktop(path);
+    return std::string("{\"imported\":") + boolean(added) +
+           ",\"tasks\":" + std::to_string(added ? tasks.size() : 0) + "}";
+}
+
 std::string run(const Strings& args) {
     if (args.empty() || args.front() == "help" || args.front() == "--help") return help;
     const auto& cmd = args[0];
     if (cmd == "--version") return NOOKLET_VERSION;
+    if (cmd == "mail-seen" || cmd == "mail-import") {
+        const auto path = win::databasePath();
+        Store db(path);
+        return mailCommand(args, path, db);
+    }
     const bool readGroup = cmd == "settings" || cmd == "list";
     if (!readGroup && cmd != "get" && cmd != "add" && cmd != "update" && cmd != "done" && cmd != "restore")
         throw Invalid("未知命令，请参阅 nooklet --help");

@@ -19,10 +19,10 @@ class Commands(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.home = Path(folder.name) / "任务 data"
 
-    def cli(self, *args, code=0):
+    def cli(self, *args, code=0, stdin=b""):
         response = subprocess.run(
             [EXE, *map(str, args)], env={**os.environ, "NOOKLET_HOME": str(self.home)},
-            capture_output=True, timeout=30, check=False,
+            input=stdin, capture_output=True, timeout=30, check=False,
         )
         self.assertEqual(response.returncode, code, (args, response.stdout, response.stderr))
         self.assertFalse(response.stdout if code else response.stderr)
@@ -94,6 +94,27 @@ class Commands(unittest.TestCase):
             rows = list(pool.map(lambda i: self.cli("add", f"任务 {i}"), range(8)))
         self.assertEqual(len({row["id"] for row in rows}), 8)
         self.assertEqual(len(self.cli("list")), 8)
+
+    def test_mail_import_is_atomic_and_idempotent(self):
+        key = "a" * 64
+        first = "整理邮件\t2027-01-15T15:00\t请整理邮件\n".encode("utf-8")
+        second = "归档附件清单\t\t请归档附件清单\n".encode("utf-8")
+        self.cli("mail-import", key, stdin=first + b"invalid", code=2)
+        self.assertEqual(self.cli("mail-seen", key), {"seen": False})
+        self.assertEqual(self.cli("list"), [])
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            results = list(pool.map(
+                lambda _: self.cli("mail-import", key, stdin=first + second), range(2)
+            ))
+        self.assertEqual(sum(result["imported"] for result in results), 1)
+        self.assertEqual(sum(result["tasks"] for result in results), 2)
+        self.assertEqual(self.cli("mail-seen", key), {"seen": True})
+        tasks = self.cli("list")
+        self.assertEqual([task["due"] for task in tasks], ["2027-01-15T15:00", None])
+        self.assertEqual(tasks[0]["progress"], "请整理邮件")
+        empty = "b" * 64
+        self.assertEqual(self.cli("mail-import", empty), {"imported": True, "tasks": 0})
+        self.assertEqual(self.cli("mail-seen", empty), {"seen": True})
 
 
 if __name__ == "__main__":

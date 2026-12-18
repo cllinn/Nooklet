@@ -15,6 +15,8 @@ public:
     Store(const Store&) = delete;
     Store& operator=(const Store&) = delete;
     Task put(Task task); // revision == 0 only on insert
+    bool hasMailImport(const std::string& messageKey) const;
+    bool importMail(const std::string& messageKey, const std::vector<Task>& tasks);
     Task get(Id id) const;
     std::vector<Task> list(View view = View::active) const;
     Reminders reminders() const;
