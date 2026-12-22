@@ -42,8 +42,9 @@ $stage = Join-Path $work $package
 [void][IO.Directory]::CreateDirectory($stage)
 $files = @(
     'LICENSE','README.md','CHANGELOG.md','CONTRIBUTING.md','VERSION',
-    'docs\cli.md','docs\screenshots\hover.png','docs\screenshots\editor.png',
+    'docs\guide.md','docs\cli.md','docs\screenshots\hover.png','docs\screenshots\editor.png',
     'docs\screenshots\settings.png','docs\screenshots\archive.png','docs\screenshots\calendar.png',
+    'docs\screenshots\dock-demo.gif',
     'skills\nooklet-tasks\SKILL.md','skills\nooklet-tasks\agents\openai.yaml',
     'scripts\install-skill.ps1','scripts\mail-inbox.py','scripts\mail_inbox_ui.py','scripts\setup-mail-inference.ps1',
     'scripts\local_model.py','scripts\selection_task.py',
