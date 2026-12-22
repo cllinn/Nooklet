@@ -67,4 +67,4 @@ Get-Content .\Nooklet-v0.1.1-SHA256SUMS.txt | ForEach-Object {
 }
 ```
 
-替换为其他版本时同步修改上方文件名。代码采用 MIT 许可，贡献请沿用项目许可。
+替换为其他版本时同步修改上方文件名。代码采用 [MITNC-1.0](LICENSE) 许可，贡献请沿用项目许可。

@@ -125,4 +125,4 @@ Nooklet 是一款 Windows 本地任务清单。把小窗拖到屏幕边缘，移
 
 ## 许可
 
-[MIT](LICENSE) © 2026 Nooklet contributors
+[MIT + NO CLAUDE（MITNC-1.0）](LICENSE) © 2026 Nooklet contributors
