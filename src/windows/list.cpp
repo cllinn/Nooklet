@@ -43,11 +43,13 @@ std::pair<std::wstring, std::wstring> wrap(Canvas& c, const std::wstring& s, int
 }
 
 std::wstring metadata(const Task& task, Time clock, bool archive, bool compact) {
-    std::wstring result = task.owner == Owner::ai ? L"AI" : L"用户";
-    result += L"  ·  ";
+    std::wstring result = task.meeting ? L"会议  ·  " : L"";
+    if (!task.meeting || !compact)
+        result += task.owner == Owner::ai ? L"AI  ·  " : L"用户  ·  ";
     if (archive && task.completed) result += when(*task.completed, clock, false) + L" 完成";
     else {
-        result += task.due ? when(*task.due, clock, *task.due < clock) : L"长期";
+        result += task.due ? when(*task.due, clock, !task.meeting && *task.due < clock) : L"长期";
+        if (task.meeting && task.due && clock >= *task.due) result += L" 已开始";
         if (task.state == State::doing && !compact) result += L"  ·  进行中";
     }
     return result;
@@ -74,13 +76,16 @@ void Window::header(Canvas& c) {
     if (page == Page::tasks) {
         c.icon(Icon::mark,28,28,ink,23,1.9f);
         c.label(L"Nooklet",rect(46,10,85,36),17,ink,true);
+        iconButton(c,w-127,28,Action::calendar,Icon::calendar);
         iconButton(c,w-94,28,Action::pin,Icon::pin,place.pinned);
         iconButton(c,w-61,28,Action::settings,Icon::sliders);
     } else {
         iconButton(c,27,28,Action::back,Icon::back);
         const wchar_t* caption = page == Page::settings ? L"设置" : page == Page::archive ? L"已归档" :
-                                editing.task.id ? L"编辑任务" : L"新建任务";
+                                editing.task.id ? L"编辑" : L"新建";
         c.label(caption,rect(50,10,w-104,36),17,ink,true);
+        if (page == Page::edit)
+            segment(c,rect((w-144)/2,10,144,36),Action::taskType,Action::meetingType,editing.task.meeting,L"任务",L"会议");
     }
     iconButton(c,w-28,28,Action::close,Icon::close);
     if (inForm()) c.line(20,55,w-20,55,line);
@@ -112,7 +117,7 @@ void Window::list(Canvas& c) {
         }
         const int y = viewH > 105 ? center + 8 : center - 20;
         c.label(archive ? L"还没有已完成的任务" : L"暂无待办",rect(12,y,w-24,25),15,ink,true,DT_CENTER);
-        if (!archive) c.label(L"从下面添加第一项任务",rect(12,y+26,w-24,22),13,secondary,false,DT_CENTER);
+        if (!archive) c.label(L"从下面添加任务或会议",rect(12,y+26,w-24,22),13,secondary,false,DT_CENTER);
         return;
     }
     // Keep the row height stable when the pointer reveals the trailing button.
@@ -210,7 +215,7 @@ void Window::footer(Canvas& c) {
             addTarget(area,Action::add);
             c.round(area,20,hot.action == Action::add ? RGB(237,237,237) : hover);
             c.icon(Icon::add,38,h-36,ink,18,1.8f);
-            c.label(L"新建任务",rect(56,h-55,w-146,39),14,ink);
+            c.label(L"新建任务或会议",rect(56,h-55,w-146,39),14,ink);
             c.label(L"Ctrl + N",rect(w-108,h-55,73,39),12,secondary,false,DT_RIGHT);
         }
     }
@@ -242,6 +247,10 @@ void Window::renderPanel(HDC dc) {
     Canvas c(dc,fonts,place.dpi);
     c.fill(rect(0,0,w+1,h+1),paper);
     targets.clear();
+    if (page == Page::calendar) {
+        calendar(c);
+        return;
+    }
     header(c);
     if (page == Page::edit) editor(c);
     else if (page == Page::settings) settings(c);

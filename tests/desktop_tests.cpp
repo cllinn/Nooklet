@@ -2,6 +2,7 @@
 #include "check.hpp"
 #include <objidl.h>
 #include <gdiplus.h>
+#include <algorithm>
 #include <filesystem>
 #include <iostream>
 #include <vector>
@@ -71,6 +72,13 @@ struct Driver {
         print();
     }
     HWND control(Field id) const { return GetDlgItem(hwnd,static_cast<int>(id)); }
+    void roll(Window& window, Field id, int delta) {
+        RECT b{};
+        CHECK(GetWindowRect(control(id),&b));
+        MSG msg{control(id),WM_MOUSEWHEEL,MAKEWPARAM(0,delta),
+                MAKELPARAM((b.left+b.right)/2,(b.top+b.bottom)/2)};
+        CHECK(window.accelerators(msg));
+    }
 };
 
 void testGeometry() {
@@ -127,9 +135,9 @@ void exercise(const std::string& path, bool capture) {
     CHECK(ui.control(Field::title));
     CHECK(ui.h() >= 507);
     SetWindowTextW(ui.control(Field::title),L"核对下周的会议安排");
-    ui.click(112,314);
-    ui.click(ui.w()-38,239);
-    ui.click(ui.w()-72,354);
+    ui.click(112,370);
+    ui.click(ui.w()-38,295);
+    ui.click(ui.w()-72,410);
     ui.print(L"add.png");
     ui.click(ui.w()-67,ui.h()-34);
     CHECK(!ui.control(Field::title));
@@ -146,8 +154,8 @@ void exercise(const std::string& path, bool capture) {
     ui.click(110,112);
     CHECK(ui.control(Field::title));
     SetWindowTextW(ui.control(Field::title),L"整理阅读清单");
-    ui.click(50,314);
-    ui.click(ui.w()-75,354);
+    ui.click(50,370);
+    ui.click(ui.w()-75,410);
     ui.click(ui.w()-65,ui.h()-34);
     CHECK(db.get(t.id).owner == Owner::user && !db.get(t.id).muted);
     ui.click(ui.w()-48,117);
@@ -155,6 +163,8 @@ void exercise(const std::string& path, bool capture) {
     CHECK(ui.control(Field::lead));
     CHECK(ui.control(Field::shortcut));
     ui.print(L"settings.png");
+    ui.roll(window,previousMinute,WHEEL_DELTA);
+    CHECK(GetDlgItemInt(handle,previousMinute,nullptr,FALSE) == 29);
     SetWindowTextW(ui.control(Field::lead),L"25");
     SetWindowTextW(ui.control(Field::shortcut),L"shift + ctrl + 9");
     ui.click(ui.w()-38,203);
@@ -182,6 +192,39 @@ void exercise(const std::string& path, bool capture) {
     CHECK(db.reminders().leadMinutes == 30);
     CHECK(db.selectionShortcut() == "Ctrl + Shift + 9");
 
+    ui.click(90,ui.h()-35);
+    SetWindowTextW(ui.control(Field::title),L"项目进度会");
+    ui.click(ui.w()-38,295);
+    CHECK(!(GetWindowLongPtrW(ui.control(dueHour),GWL_STYLE) & WS_VISIBLE));
+    ui.click(ui.w()/2+35,28);
+    CHECK(GetWindowLongPtrW(ui.control(dueHour),GWL_STYLE) & WS_VISIBLE);
+    SYSTEMTIME date{2027,1,0,15};
+    CHECK(DateTime_SetSystemtime(ui.control(Field::due),GDT_VALID,&date));
+    SetWindowTextW(ui.control(dueHour),L"23");
+    SetWindowTextW(ui.control(dueMinute),L"59");
+    ui.roll(window,dueMinute,-WHEEL_DELTA/2);
+    CHECK(GetDlgItemInt(handle,dueMinute,nullptr,FALSE) == 59);
+    ui.roll(window,dueMinute,-WHEEL_DELTA/2);
+    CHECK(GetDlgItemInt(handle,dueMinute,nullptr,FALSE) == 0);
+    CHECK(GetDlgItemInt(handle,dueHour,nullptr,FALSE) == 23);
+    ui.roll(window,dueHour,-WHEEL_DELTA);
+    CHECK(GetDlgItemInt(handle,dueHour,nullptr,FALSE) == 0);
+    ui.click(ui.w()-44,207);
+    CHECK(GetDlgItemInt(handle,dueMinute,nullptr,FALSE) == 59);
+    ui.click(ui.w()-65,ui.h()-34);
+    auto meeting = db.list().front();
+    CHECK(meeting.meeting && meeting.due == parseTime("2027-01-15T00:59"));
+    ui.click(100,112);
+    SetWindowTextW(ui.control(dueHour),L"14");
+    SetWindowTextW(ui.control(dueMinute),L"30");
+    ui.print(L"meeting.png");
+    ui.click(ui.w()-65,ui.h()-34);
+    CHECK(db.get(meeting.id).due == parseTime("2027-01-15T14:30"));
+    ui.print(L"meeting-list.png");
+    ui.click(ui.w()-48,117);
+    CHECK(db.list().size() == 1);
+    SendMessageW(handle,WM_TIMER,3,0);
+
     const auto today = floor<days>(now());
     auto add = [&](const char* text, Owner owner, Time due, State state) {
         auto task = draft(today - days{1});
@@ -191,7 +234,7 @@ void exercise(const std::string& path, bool capture) {
         task.state = state;
         return db.put(task);
     };
-    add("发送本周项目简报", Owner::user, now()+minutes{15}, State::todo);
+    add("发送本周项目简报", Owner::user, std::min(now()+minutes{15},today+hours{23}+minutes{59}), State::todo);
     add("整理访谈记录", Owner::ai, today+hours{23}+minutes{59}, State::doing);
     auto normal = add("和设计团队确认交付时间", Owner::user, today+days{2}+hours{15}, State::todo);
     SendMessageW(handle,refreshMessage,0,0);
@@ -231,6 +274,79 @@ void exercise(const std::string& path, bool capture) {
     for (int i=0;i<50;++i) ui.hover(75,100+i);
     auto after = GetGuiResources(GetCurrentProcess(),GR_GDIOBJECTS);
     CHECK(after <= before+3);
+
+    const auto beforeCalendar = ui.box();
+    const auto savedPlacement = db.windowState();
+    auto appointment = [&](const char* title, int dayOffset, int hour, bool meeting) {
+        auto item = draft(today);
+        item.meeting = meeting;
+        item.title = title;
+        item.due = today+days{dayOffset}+hours{hour};
+        return db.put(item);
+    };
+    appointment("立项会",-17,9,true);
+    appointment("报销",-15,17,false);
+    appointment("设计评审",-12,10,true);
+    appointment("提交初稿",-12,16,false);
+    appointment("开放日",-8,10,true);
+    appointment("复盘",-6,11,true);
+    appointment("确认预算",-3,15,false);
+    appointment("产品例会",0,9,true);
+    appointment("用户访谈",1,10,true);
+    appointment("核对数据",1,16,false);
+    appointment("周会",3,10,true);
+    appointment("整理反馈",6,15,false);
+    appointment("发布评审",8,10,true);
+    auto key = [&](WPARAM vk) {
+        CHECK(window.accelerators(MSG{handle,WM_KEYDOWN,vk}));
+        ui.print();
+    };
+    ui.click(ui.w()-127,28);
+    CHECK(ui.w() >= 810 && ui.h() >= 535);
+    ui.print(L"calendar.png");
+    const year_month_day dateToday{today};
+    const auto nextMonth = dateToday.year()/dateToday.month()+months{1};
+    const local_days first{nextMonth/1};
+    appointment("跨月检查",static_cast<int>((first-today).count())+13,8,true);
+    SendMessageW(handle,refreshMessage,0,0);
+    const int gridWidth = ui.w()-std::clamp(ui.w()/4,228,320)-40;
+    ui.click(20+gridWidth-15,85);
+    const int index = weekday(first).iso_encoding()-1+13;
+    const int rows = index-13+unsigned((nextMonth/last).day()) > 35 ? 6 : 5;
+    ui.click(20+(2*(index%7)+1)*gridWidth/14,144+(2*(index/7)+1)*(ui.h()-164)/(2*rows));
+    ui.click(ui.w()-140,185);
+    wchar_t label[80]{};
+    GetWindowTextW(ui.control(Field::title),label,80);
+    CHECK(std::wstring(label) == L"跨月检查");
+    key(VK_ESCAPE);
+    key(VK_PRIOR);
+    key(VK_HOME);
+    key(VK_RIGHT);
+    ui.click(ui.w()-140,185);
+    CHECK(ui.control(Field::title));
+    GetWindowTextW(ui.control(Field::title),label,80);
+    CHECK(std::wstring(label) == L"用户访谈");
+    auto shifted = appointment("补充资料",1,19,false);
+    SetWindowTextW(ui.control(Field::title),L"用户访谈会");
+    ui.click(ui.w()-65,ui.h()-34);
+    CHECK(ui.w() >= 810);
+    ui.click(ui.w()-140,185);
+    GetWindowTextW(ui.control(Field::title),label,80);
+    CHECK(std::wstring(label) == L"用户访谈会");
+    ui.click(27,28);
+    for (int i=0; i<9; ++i) appointment("同日任务",1,17,false);
+    SendMessageW(handle,refreshMessage,0,0);
+    ui.move(rect(area.left,area.top,ui.p(820),ui.p(540)),true);
+    ui.print(L"calendar-compact.png");
+    SendMessageW(handle,WM_MOUSEWHEEL,MAKEWPARAM(0,-30*WHEEL_DELTA),0);
+    ui.click(ui.w()-140,ui.h()-74);
+    GetWindowTextW(ui.control(Field::title),label,80);
+    CHECK(wide(shifted.title) == label);
+    key(VK_ESCAPE);
+    key(VK_ESCAPE);
+    const auto restored = ui.box();
+    CHECK(EqualRect(&beforeCalendar,&restored));
+    CHECK(db.windowState() == savedPlacement);
     DestroyWindow(handle);
 }
 } // namespace

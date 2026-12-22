@@ -55,8 +55,10 @@ void Canvas::round(RECT area, int radius, COLORREF c, COLORREF border) {
     const auto half = border == CLR_INVALID ? 0.0f : 0.5f;
     roundedPath(path, gd::RectF(d.left + half, d.top + half, width(d) - 2*half, height(d) - 2*half),
                 static_cast<float>(p(radius)));
-    gd::SolidBrush brush(rgb(c));
-    g.FillPath(&brush, &path);
+    if (c != CLR_INVALID) {
+        gd::SolidBrush brush(rgb(c));
+        g.FillPath(&brush, &path);
+    }
     if (border != CLR_INVALID) {
         gd::Pen pen(rgb(border));
         g.DrawPath(&pen, &path);
@@ -123,6 +125,14 @@ void Canvas::icon(Icon symbol, int cx, int cy, COLORREF c, int size, float weigh
     case Icon::forward:
         stroke({{7,4},{13,10},{7,16}});
         break;
+    case Icon::previous:
+        stroke({{13,4},{7,10},{13,16}});
+        break;
+    case Icon::calendar:
+        stroke({{2,4},{18,4},{18,18},{2,18},{2,4}});
+        segment(6,2,6,6); segment(14,2,14,6); segment(2,9,18,9);
+        segment(6,13,7,13); segment(11,13,12,13);
+        break;
     case Icon::archive:
         stroke({{2,3},{18,3},{18,7},{2,7},{2,3}});
         stroke({{4,7},{4,16},{16,16},{16,7}}); segment(8,10,12,10);
@@ -168,6 +178,15 @@ void Canvas::label(std::wstring_view s, RECT r, int size, COLORREF c, bool bold,
     SetTextColor(dc, c);
     DrawTextW(dc, s.data(), static_cast<int>(s.size()), &box,
               DT_NOPREFIX | DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | align);
+    SelectObject(dc, old);
+}
+
+void Canvas::paragraph(std::wstring_view s, RECT r, int size) {
+    auto old = SelectObject(dc, fonts.get(p(size), false));
+    auto box = device(r);
+    SetTextColor(dc, color::ink);
+    DrawTextW(dc, s.data(), static_cast<int>(s.size()), &box,
+              DT_NOPREFIX | DT_WORDBREAK | DT_END_ELLIPSIS | DT_EDITCONTROL);
     SelectObject(dc, old);
 }
 

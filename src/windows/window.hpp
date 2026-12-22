@@ -11,10 +11,11 @@
 
 namespace nooklet::win {
 
-enum class Page { tasks, edit, settings, archive };
+enum class Page { tasks, edit, settings, archive, calendar };
 enum class Action {
     none, back, pin, settings, close, add, row, done, restore, save, cancel,
-    user, ai, todo, doing, undated, mute, red, yellow, archive, undo, scrollbar, exitApp, mailInbox
+    user, ai, todo, doing, undated, mute, red, yellow, archive, undo, scrollbar, exitApp, mailInbox,
+    taskType, meetingType, earlier, later, calendar, prevMonth, nextMonth, today, pickDay
 };
 struct Target {
     Action action = Action::none;
@@ -26,7 +27,8 @@ struct Button {
     Target target;
 };
 
-enum Field : int { title = 101, created, due, progress, lead, previous, shortcut };
+enum Field : int { title = 101, created, due, progress, lead, shortcut,
+                   createdHour, createdMinute, dueHour, dueMinute, previousHour, previousMinute };
 
 struct Draft {
     Task task;
@@ -35,11 +37,17 @@ struct Draft {
     Reminders original;
     std::wstring shortcutText;
     std::map<Field, HWND> controls;
+    Field wheelField{};
 };
 
 struct SettingsDraft {
     Reminders prefs, original;
     std::wstring shortcutText;
+};
+
+struct CalendarView {
+    std::chrono::local_days day;
+    Placement alternate; // Swap the calendar and compact window placements on entry/exit.
 };
 
 struct DockSlide {
@@ -72,6 +80,8 @@ private:
     void setTray(bool add);
     void updateTrayShortcut();
     void selectionNotice(const std::wstring& text, DWORD icon) const;
+    void notifyMeetings();
+    void tick();
     void startSelection();
     void finishSelection();
     void menu();
@@ -94,6 +104,10 @@ private:
     void paint(HDC dc);
     void header(Canvas& c);
     void list(Canvas& c);
+    void calendar(Canvas& c);
+    void selectDay(std::chrono::local_days day);
+    void changeMonth(int delta);
+    void openCalendar();
     void editor(Canvas& c);
     void settings(Canvas& c);
     void footer(Canvas& c);
@@ -109,6 +123,12 @@ private:
     Reminders readReminders() const;
     std::wstring readShortcutText() const;
     void makeFields();
+    void makeClock(Field hour, Field minute, int value);
+    void drawClock(Canvas& c, Field hour, Field minute);
+    RECT wheelBox(Field field) const;
+    bool rollClock(WPARAM wp, LPARAM lp);
+    void stepClock(Field field, int amount);
+    int readClock(Field hour, Field minute) const;
     void layoutFields();
     void clearFields();
     HWND control(Field field, DWORD style, const wchar_t* type);
@@ -123,6 +143,7 @@ private:
     void changeTask(Task task, bool complete);
     void toast(const Task& task);
     bool inForm() const { return page == Page::edit || page == Page::settings; }
+    bool canFold() const { return page == Page::tasks || page == Page::archive; }
     int formHeight() const;
     int formWidth() const;
     int bodyY(int designY) const;
@@ -145,6 +166,7 @@ private:
     Page page = Page::tasks;
     Draft editing;
     std::optional<SettingsDraft> settingsDraft;
+    std::optional<CalendarView> preview;
     Fonts fonts;
     std::vector<Button> targets;
     Target hot{}, pressed{};

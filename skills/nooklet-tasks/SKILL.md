@@ -22,6 +22,7 @@ description: 在 Windows 本机的 Nooklet中创建、查找、编辑、完成�
 & $cli list --owner ai
 & $cli list --search '周报' --view all
 & $cli add '交报表'
+& $cli add '项目进度会' --type meeting --due '2027-01-15T14:30'
 & $cli add '核对周报' --owner ai --due '2027-01-15T16:00'
 & $cli add '跟进长期事项' --due none
 $t = & $cli get 12 | ConvertFrom-Json
@@ -29,6 +30,7 @@ $t = & $cli get 12 | ConvertFrom-Json
 ```
 
 - 截止时间为本地 `YYYY-MM-DDTHH:mm`。未指定时默认下一个 17:00，长期任务用 `--due none`。按本机日期计算「明天」等相对时间。创建时间默认当前时间，必要时可用 `--created`。修改单项提醒用 `--mute on|off`。
+- 记录会议时用 `--type meeting`，用 `--due` 指定会议开始时间。桌面程序运行时会提前 30 分钟发送系统通知，`--mute on` 会关闭该场会议的通知。准备会议材料等工作仍按普通任务记录。
 - `update ID` 只提交变化项，可改 `--title`、`--owner`、`--due`、`--state todo|doing` 等。进度说明可省略，`--progress` 会替换旧说明，`--clear-progress` 清空。遇到阻塞时保留未完成状态。
 - 仅在确认工作已完成或用户明确告知完成时执行 `done ID --if-revision N`，不要求先写进度。恢复用 `restore ID --if-revision N`。每次修改使用最近读到的版本，后续操作用新返回的 `revision`。
 - 检查退出码和返回的 ID、状态及改动字段。退出码 4 表示冲突，重读后根据新状态判断，避免覆盖他人修改。2 为参数错误，3 为 ID 不存在，1 为其他运行错误。遇到其他问题可看 `& $cli --help`。向用户简述成功的改动或具体失败原因。

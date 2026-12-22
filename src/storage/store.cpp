@@ -63,6 +63,8 @@ public:
         t.muted = number(7) != 0;
         t.completed = time(8);
         t.revision = number(9);
+        t.meeting = number(10) != 0;
+        t.meetingNotified = number(11) != 0;
         validate(t);
         return t;
     }
@@ -76,8 +78,8 @@ std::int64_t scalar(sqlite3* db, const char* sql) {
 
 void initialize(sqlite3* db) {
     auto version = scalar(db, "PRAGMA user_version");
-    if (version > 3) throw std::runtime_error("请升级 Nooklet 后再打开新版数据库");
-    if (version == 3) return;
+    if (version > 4) throw std::runtime_error("请升级 Nooklet 后再打开新版数据库");
+    if (version == 4) return;
     // Two processes may be starting simultaneously, so check again inside the lock.
     exec(db, "BEGIN IMMEDIATE");
     if (scalar(db, "PRAGMA user_version") == 0) {
@@ -119,10 +121,19 @@ void initialize(sqlite3* db) {
             PRAGMA user_version = 3;
         )sql");
     }
+    if (scalar(db, "PRAGMA user_version") == 3) {
+        exec(db, R"sql(
+            ALTER TABLE tasks ADD COLUMN meeting INTEGER NOT NULL DEFAULT 0
+                CHECK(meeting IN (0,1) AND (meeting=0 OR due IS NOT NULL));
+            ALTER TABLE tasks ADD COLUMN meeting_notified INTEGER NOT NULL DEFAULT 0;
+            PRAGMA user_version = 4;
+        )sql");
+    }
     exec(db, "COMMIT");
 }
 
-constexpr auto columns = "SELECT id,title,created,due,owner,state,progress,muted,completed,revision FROM tasks ";
+constexpr auto columns = "SELECT id,title,created,due,owner,state,progress,muted,completed,revision,"
+                         "meeting,meeting_notified FROM tasks ";
 } // namespace
 
 Store::Store(const std::string& path) {
@@ -142,8 +153,9 @@ Task Store::put(Task task) {
     validate(task);
     const bool insert = !task.id;
     Query q(db_, insert ?
-        "INSERT INTO tasks(title,created,due,owner,state,progress,muted,completed) VALUES(?,?,?,?,?,?,?,?)" :
+        "INSERT INTO tasks(title,created,due,owner,state,progress,muted,completed,meeting) VALUES(?,?,?,?,?,?,?,?,?)" :
         "UPDATE tasks SET title=?,created=?,due=?,owner=?,state=?,progress=?,muted=?,completed=?,"
+        "meeting=?9,meeting_notified=CASE WHEN meeting=?9 AND due IS ?3 THEN meeting_notified ELSE 0 END,"
         "revision=revision+1 WHERE id=? AND revision=?");
     q.bind(1, task.title);
     q.bind(2, formatTime(task.created));
@@ -153,15 +165,25 @@ Task Store::put(Task task) {
     q.bind(6, task.progress);
     q.bind(7, task.muted);
     q.bind(8, task.completed);
+    q.bind(9, task.meeting);
     if (!insert) {
-        q.bind(9, task.id);
-        q.bind(10, task.revision);
+        q.bind(10, task.id);
+        q.bind(11, task.revision);
     }
     q.next();
     if (!sqlite3_changes(db_)) throw Conflict("其他窗口或 Agent 已更新此任务，请重新打开后再编辑。");
     if (insert) task.id = sqlite3_last_insert_rowid(db_);
+    task.meetingNotified = !insert && task.meeting && get(task.id).meetingNotified;
     task.revision = insert ? 1 : task.revision + 1;
     return task;
+}
+
+void Store::markMeetingNotified(const Task& task) {
+    // A reminder must neither invalidate an open editor nor silence a rescheduled meeting.
+    Query q(db_, "UPDATE tasks SET meeting_notified=1 WHERE id=? AND meeting=1 AND due=?");
+    q.bind(1, task.id);
+    q.bind(2, task.due);
+    q.next();
 }
 
 bool Store::hasMailImport(const std::string& messageKey) const {

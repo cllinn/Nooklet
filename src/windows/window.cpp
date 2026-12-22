@@ -145,6 +145,50 @@ void Window::selectionNotice(const std::wstring& text, DWORD icon) const {
     }
 }
 
+void Window::notifyMeetings() {
+    if (!trayReady) return;
+    std::vector<Task*> pending;
+    for (auto& task : tasks)
+        if (meetingReminder(task,clock)) pending.push_back(&task);
+    if (pending.empty()) return;
+
+    // Windows can replace successive balloons on the same tray icon. Group simultaneous reminders.
+    auto notice = trayData;
+    notice.uFlags = NIF_INFO;
+    notice.dwInfoFlags = NIIF_INFO;
+    const auto title = pending.size() == 1 ?
+        L"会议提醒 · " + std::to_wstring((*pending.front()->due-clock).count()) + L" 分钟后开始" :
+        L"会议提醒 · " + std::to_wstring(pending.size()) + L" 场会议即将开始";
+    std::wstring body;
+    for (auto task : pending) {
+        if (!body.empty()) body += L'\n';
+        body += wide(formatTime(*task->due).substr(11)) + L"  " + wide(task->title);
+        if (body.size() >= std::size(notice.szInfo)) {
+            body.resize(std::size(notice.szInfo)-2);
+            if (IS_HIGH_SURROGATE(body.back())) body.pop_back();
+            body += L'…';
+            break;
+        }
+    }
+    wcscpy_s(notice.szInfoTitle,title.c_str());
+    wcscpy_s(notice.szInfo,body.c_str());
+    if (!Shell_NotifyIconW(NIM_MODIFY,&notice)) return;
+    for (auto task : pending) {
+        db.markMeetingNotified(*task);
+        task->meetingNotified = true;
+    }
+}
+
+void Window::tick() {
+    scheduleMinute(hwnd);
+    if (knownVersion != db.dataVersion()) reload();
+    else {
+        clock = now();
+        notifyMeetings();
+        if (IsWindowVisible(hwnd)) redraw();
+    }
+}
+
 void Window::startSelection() {
     if (pendingSelection.valid()) return;
     const auto foreground = GetForegroundWindow();
@@ -221,7 +265,7 @@ void Window::show() {
 }
 
 void Window::fold() {
-    if (slide.active() || folded || inForm() || moving || menuOpen || handlingError ||
+    if (slide.active() || folded || !canFold() || moving || menuOpen || handlingError ||
         place.edge == Edge::floating || !IsWindowVisible(hwnd) || GetCapture() == hwnd) return;
     hot = {};
     selected = 0;
@@ -242,7 +286,7 @@ void Window::startSlide(bool opening) {
     if (slide.active() && slide.opening == opening) return;
     BOOL effects = TRUE;
     SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION,0,&effects,0);
-    if (!effects || !IsWindowVisible(hwnd) || inForm() || place.edge == Edge::floating) {
+    if (!effects || !IsWindowVisible(hwnd) || !canFold() || place.edge == Edge::floating) {
         settleSlide(opening);
         return;
     }
@@ -347,7 +391,7 @@ void Window::cancelFold() {
 }
 
 void Window::trackFold() {
-    if (folded || slide.active() || inForm() || place.edge == Edge::floating || !IsWindowVisible(hwnd) || moving ||
+    if (folded || slide.active() || !canFold() || place.edge == Edge::floating || !IsWindowVisible(hwnd) || moving ||
         containsMouse(windowBox())) {
         cancelFold();
     } else if (!foldPending) {
@@ -388,6 +432,7 @@ void Window::placeWindow() {
 }
 
 void Window::savePlacement() {
+    if (page == Page::calendar) return;
     db.saveWindowState(serialize(place));
 }
 
@@ -395,7 +440,7 @@ void Window::moveEnd(RECT box) {
     if (adjusting || folded) return;
     const auto work = workArea(box);
     const bool dragged = box.left != moveStart.left || box.top != moveStart.top;
-    if (!changedBySizing && dragged)
+    if (!changedBySizing && dragged && page != Page::calendar)
         place.edge = detectEdge(box,work,unit(13));
     if (!changedBySizing && !dragged) {
         trackFold();
@@ -429,6 +474,11 @@ void Window::choosePage(Page next, const Task* t) {
     KillTimer(hwnd,undoTimer);
     SetFocus(hwnd);
     clearFields();
+    if (page == Page::calendar || next == Page::calendar) {
+        std::swap(place,preview->alternate);
+        place = restorePlacement(serialize(place));
+    }
+    if (next == Page::tasks) preview.reset();
     page = next;
     hot = pressed = {};
     selected = 0;
@@ -459,6 +509,7 @@ void Window::reload() {
     clock = now();
     prefs = db.reminders();
     tasks = db.list();
+    notifyMeetings();
     layoutWidth = -1;
     spans.clear();
     titles.clear();
@@ -472,7 +523,7 @@ void Window::configureTips() {
     TOOLINFOW info{sizeof(info)};
     info.hwnd = hwnd;
     info.uFlags = TTF_SUBCLASS;
-    for (UINT_PTR i = 1; i <= 4; ++i) {
+    for (UINT_PTR i = 1; i <= 5; ++i) {
         info.uId = i;
         SendMessageW(tooltip,TTM_DELTOOLW,0,reinterpret_cast<LPARAM>(&info));
     }
@@ -487,6 +538,7 @@ void Window::configureTips() {
     if (page == Page::tasks) {
         add(2,w-61,L"设置与归档  Ctrl + ,");
         add(3,w-94,place.pinned ? L"取消置顶  Ctrl + P" : L"窗口置顶  Ctrl + P");
+        add(5,w-127,L"日历预览  Ctrl + M");
     } else add(4,27,L"返回  Esc");
 }
 
@@ -510,11 +562,19 @@ void Window::action(Target target) {
     auto& t = editing.task;
     switch (target.action) {
     case Action::add: choosePage(Page::edit); break;
+    case Action::calendar: openCalendar(); break;
+    case Action::prevMonth: changeMonth(-1); break;
+    case Action::nextMonth: changeMonth(1); break;
+    case Action::today: selectDay(std::chrono::floor<std::chrono::days>(now())); break;
+    case Action::pickDay: selectDay(std::chrono::local_days{std::chrono::days{target.id}}); break;
     case Action::settings: choosePage(Page::settings); break;
     case Action::archive: choosePage(Page::archive); break;
     case Action::mailInbox: openMailInbox(hwnd); break;
     case Action::back:
-    case Action::cancel: choosePage(page == Page::archive ? Page::settings : Page::tasks); break;
+    case Action::cancel:
+        choosePage(page == Page::archive ? Page::settings :
+                   page == Page::edit && preview ? Page::calendar : Page::tasks);
+        break;
     case Action::close: SendMessageW(hwnd,WM_CLOSE,0,0); break;
     case Action::exitApp: DestroyWindow(hwnd); break;
     case Action::pin:
@@ -530,16 +590,16 @@ void Window::action(Target target) {
         auto it = std::find_if(rows.begin(),rows.end(),[&](const auto& item) { return item.id == target.id; });
         if (it == rows.end()) break;
         if (target.action == Action::row) {
-            if (page == Page::tasks) choosePage(Page::edit,&*it);
+            if (page != Page::archive) choosePage(Page::edit,&*it);
             else {
                 const auto info = L"#" + std::to_wstring(it->id) + L"  " + wide(it->title)
                     + L"\n\n负责人    " + (it->owner == Owner::ai ? L"AI" : L"用户")
                     + L"\n创建于    " + wide(formatTime(it->created))
-                    + L"\n截止于    " + (it->due ? wide(formatTime(*it->due)) : L"长期")
+                    + (it->meeting ? L"\n开始于    " : L"\n截止于    ") + (it->due ? wide(formatTime(*it->due)) : L"长期")
                     + L"\n完成于    " + wide(formatTime(*it->completed))
                     + (it->progress.empty() ? L"" : L"\n\n" + wide(it->progress));
                 menuOpen = true;
-                MessageBoxW(hwnd,info.c_str(),L"已归档任务",MB_OK);
+                MessageBoxW(hwnd,info.c_str(),it->meeting ? L"已归档会议" : L"已归档任务",MB_OK);
                 menuOpen = false;
             }
         } else changeTask(*it,target.action == Action::done);
@@ -547,6 +607,13 @@ void Window::action(Target target) {
     }
     case Action::undo: if (recent) changeTask(*recent,false); break;
     case Action::save: commitForm(); break;
+    case Action::taskType:
+    case Action::meetingType:
+        t.meeting = target.action == Action::meetingType;
+        layoutFields();
+        break;
+    case Action::earlier:
+    case Action::later: stepClock(static_cast<Field>(target.id),target.action == Action::later ? 1 : -1); break;
     case Action::undated: editing.undated = !editing.undated; layoutFields(); break;
     case Action::mute: t.muted = !t.muted; break;
     case Action::user: t.owner = Owner::user; break;
@@ -610,18 +677,31 @@ void Window::showError(const std::exception& e) {
 }
 
 bool Window::accelerators(const MSG& msg) try {
+    if (msg.message == WM_MOUSEWHEEL && inForm() && IsChild(hwnd,msg.hwnd))
+        return rollClock(msg.wParam,msg.lParam);
     if (msg.message != WM_KEYDOWN || folded || slide.active()) return false;
     const auto key = msg.wParam;
     const bool controlDown = GetKeyState(VK_CONTROL) < 0;
     if (inForm()) {
-        if (key == VK_TAB) {
+        const auto field = static_cast<Field>(GetDlgCtrlID(msg.hwnd));
+        if (field >= Field::createdHour && field <= Field::previousMinute && (key == VK_UP || key == VK_DOWN)) {
+            stepClock(field,key == VK_UP ? -1 : 1);
+        } else if (key == VK_TAB) {
             auto next = GetNextDlgTabItem(hwnd,GetFocus(),GetKeyState(VK_SHIFT) < 0);
             if (next) SetFocus(next);
         } else if (key == VK_ESCAPE) action({Action::cancel});
         else if (key == VK_RETURN && (controlDown || GetDlgCtrlID(msg.hwnd) != Field::progress))
             action({Action::save});
         else return false;
+    } else if (page == Page::calendar) {
+        if (key == VK_ESCAPE || (controlDown && key == 'M')) action({Action::back});
+        else if (key == VK_HOME) action({Action::today});
+        else if (key == VK_PRIOR || key == VK_NEXT) changeMonth(key == VK_PRIOR ? -1 : 1);
+        else if (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN)
+            selectDay(preview->day + std::chrono::days{key == VK_LEFT ? -1 : key == VK_RIGHT ? 1 : key == VK_UP ? -7 : 7});
+        else return false;
     } else if (key == VK_ESCAPE && page == Page::archive) action({Action::back});
+    else if (controlDown && key == 'M' && page == Page::tasks) action({Action::calendar});
     else if (controlDown && key == 'N') action({Action::add});
     else if (controlDown && key == 'P') action({Action::pin});
     else if (controlDown && key == VK_OEM_COMMA) action({Action::settings});
@@ -649,7 +729,7 @@ LRESULT CALLBACK Window::proc(HWND handle, UINT message, WPARAM wp, LPARAM lp) {
 }
 
 LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
-    if (taskbarCreated && msg == taskbarCreated && useTray) { setTray(true); return 0; }
+    if (taskbarCreated && msg == taskbarCreated && useTray) { setTray(true); reload(); return 0; }
     switch (msg) {
     case WM_NCCALCSIZE: return 0;
     case WM_NCACTIVATE: return DefWindowProcW(hwnd,msg,wp,-1);
@@ -666,7 +746,7 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_NCLBUTTONDBLCLK: return 0;
     case WM_NCMOUSEMOVE: {
-        if (!folded && !inForm() && place.edge != Edge::floating) {
+        if (!folded && canFold() && place.edge != Edge::floating) {
             TRACKMOUSEEVENT track{sizeof(track),TME_NONCLIENT | TME_LEAVE,hwnd,0};
             TrackMouseEvent(&track);
             trackFold();
@@ -677,7 +757,10 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
     case WM_GETMINMAXINFO: {
         auto mm = reinterpret_cast<MINMAXINFO*>(lp);
         if (folded || slide.active()) mm->ptMinTrackSize = {1,1};
-        else if (inForm()) {
+        else if (page == Page::calendar) {
+            const auto area = workArea(place.box);
+            mm->ptMinTrackSize = {std::min(width(area),unit(820)),std::min(height(area),unit(540))};
+        } else if (inForm()) {
             const auto area = workArea(place.box);
             mm->ptMinTrackSize = {std::min(width(area),unit(formWidth())),std::min(height(area),unit(formHeight()))};
         } else mm->ptMinTrackSize = {unit(minWidth),unit(minHeight)};
@@ -769,6 +852,7 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
         trackFold();
         return 0;
     case WM_MOUSEWHEEL:
+        if (inForm()) { rollClock(wp,lp); return 0; }
         wheelRemainder += GET_WHEEL_DELTA_WPARAM(wp);
         if (auto steps = wheelRemainder / WHEEL_DELTA) {
             scroll(-steps * 56);
@@ -791,6 +875,7 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
             else if (LOWORD(wp) == pinItem) action({Action::pin});
             return 0;
         }
+        if (HIWORD(wp) == EN_CHANGE && LOWORD(wp) >= Field::createdHour) redraw();
         if (HIWORD(wp) == EN_SETFOCUS || HIWORD(wp) == EN_KILLFOCUS) redraw();
         break;
     case WM_CTLCOLOREDIT: {
@@ -801,19 +886,13 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
     }
     case WM_TIMECHANGE:
     case WM_POWERBROADCAST:
-        scheduleMinute(hwnd);
-        clock = now();
-        redraw();
+        tick();
         return TRUE;
     case WM_TIMER:
         if (wp == slideTimer) advanceSlide();
         else if (wp == selectionTimer) finishSelection();
-        else if (wp == clockTimer) {
-            clock = now();
-            scheduleMinute(hwnd);
-            if (knownVersion != db.dataVersion()) reload();
-            else if (IsWindowVisible(hwnd)) redraw();
-        } else if (wp == hideTimer && foldPending) {
+        else if (wp == clockTimer) tick();
+        else if (wp == hideTimer && foldPending) {
             cancelFold();
             if (!containsMouse(windowBox())) fold();
         } else if (wp == undoTimer) {
@@ -828,7 +907,7 @@ LRESULT Window::event(UINT msg, WPARAM wp, LPARAM lp) {
     case refreshMessage: reload(); return 0;
     case showMessage: openWidget(); return 0;
     case trayEvent:
-        if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK) openWidget();
+        if (lp == WM_LBUTTONUP || lp == WM_LBUTTONDBLCLK || lp == NIN_BALLOONUSERCLICK) openWidget();
         else if (lp == WM_RBUTTONUP) menu();
         return 0;
     case WM_CLOSE:

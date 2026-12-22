@@ -67,6 +67,35 @@ int main() try {
         CHECK(reopened.importMail("message", {task}));
         CHECK(!reopened.importMail("message", {task}));
         CHECK(reopened.hasMailImport("message") && reopened.list().size() == 4);
+        task.meeting = true;
+        task = reopened.put(task);
+        Store desktop(path);
+        desktop.markMeetingNotified(task);
+        CHECK(reopened.get(task.id).meetingNotified);
+        CHECK(reopened.get(task.id).revision == task.revision);
+        task.progress = "资料已准备";
+        task = reopened.put(task);
+        CHECK(task.meetingNotified);
+        auto old = task;
+        *task.due += std::chrono::minutes{45};
+        task = reopened.put(task);
+        CHECK(!task.meetingNotified);
+        desktop.markMeetingNotified(old);
+        CHECK(!reopened.get(task.id).meetingNotified);
+        desktop.markMeetingNotified(task);
+    }
+    {
+        Store restarted(path);
+        bool found = false;
+        for (auto& task : restarted.list(View::all)) {
+            if (!task.meeting) continue;
+            CHECK(task.meetingNotified);
+            task.meeting = false;
+            CHECK(!restarted.put(task).meetingNotified);
+            CHECK(!restarted.get(task.id).meetingNotified);
+            found = true;
+        }
+        CHECK(found);
     }
     fs::remove(path);
     std::cout << "SQLite persistence and conflict checks passed.\n";

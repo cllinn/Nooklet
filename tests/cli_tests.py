@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 import json
 import os
+import sqlite3
 from pathlib import Path
 import subprocess
 import sys
@@ -71,6 +72,41 @@ class Commands(unittest.TestCase):
         self.assertIsNone(reopened["completed"])
         self.assertEqual(self.cli("list", "--view", "archive"), [])
         self.assertEqual(self.cli("get", item["id"]), item)
+
+    def test_meetings(self):
+        item = self.cli("add", "周会", "--type", "meeting", "--due", "2024-01-05T09:10")
+        task = item["id"]
+        self.assertEqual(item["type"], "meeting")
+        self.assertFalse(item["overdue"])
+        self.assertEqual(item["alert"], "red")
+        self.cli("update", task, "--due", "none", code=2)
+        self.assertEqual(self.cli("done", task)["type"], "meeting")
+        self.assertEqual(self.cli("restore", task)["type"], "meeting")
+        self.assertEqual(self.cli("update", task, "--type", "task", "--due", "none")["type"], "task")
+        self.cli("update", task, "--type", "meeting", code=2)
+        self.cli("add", "a", "--type", "meeting", "--due", "none", code=2)
+        self.cli("add", "b", "--type", "unknown", code=2)
+
+    def test_upgrade_existing_tasks(self):
+        self.home.mkdir()
+        db = sqlite3.connect(self.home / "nooklet.sqlite3")
+        try:
+            db.executescript("""
+                CREATE TABLE tasks(id INTEGER PRIMARY KEY, title, created, due, owner, state,
+                                   progress, muted, completed, revision);
+                INSERT INTO tasks VALUES(1,'老任务','2025-01-05T08:05',NULL,'ai','doing','说明',1,NULL,3);
+                CREATE TABLE reminders(id, red, yellow, lead, previous);
+                INSERT INTO reminders VALUES(1,1,1,30,990);
+                PRAGMA user_version = 3;
+            """)
+        finally:
+            db.close()
+        old = self.cli("get", 1)
+        self.assertEqual((old["type"], old["title"], old["revision"], old["due"], old["muted"]),
+                         ("task", "老任务", 3, None, True))
+        changed = self.cli("update", 1, "--type", "meeting", "--due", "2027-01-05T09:30")
+        self.assertEqual(changed["progress"], "说明")
+        self.assertEqual(self.cli("get", 1)["type"], "meeting")
 
     def test_settings(self):
         self.assertEqual(self.cli("settings"), dict(red=True, yellow=True, lead=30, previous="16:30"))

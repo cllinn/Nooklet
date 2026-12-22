@@ -1,6 +1,7 @@
 #include "windows/geometry.hpp"
 #include "windows/platform.hpp"
 #include "windows/paint.hpp"
+#include "storage/store.hpp"
 #include "check.hpp"
 #include <psapi.h>
 #include <chrono>
@@ -283,6 +284,18 @@ void run(const fs::path& dir, int idleSeconds) {
     SendMessageW(hwnd,WM_CLOSE,0,0);
     until([&] { return !IsWindowVisible(hwnd); },"Close to tray failed");
     CHECK(IsWindow(hwnd));
+    {
+        nooklet::Store db(databasePath());
+        auto meeting = nooklet::draft(nooklet::now());
+        meeting.title = "Nooklet 系统通知测试";
+        meeting.meeting = true;
+        meeting.due = meeting.created + std::chrono::minutes{30};
+        meeting = db.put(meeting);
+        SendMessageW(hwnd,WM_TIMER,1,0);
+        CHECK(db.get(meeting.id).meetingNotified);
+        CHECK(!IsWindowVisible(hwnd));
+        std::cout << "Windows accepted the meeting notification while hidden.\n";
+    }
     CHECK(Child(desktop).wait() == 0);
     until([&] { return IsWindowVisible(hwnd); },"Single-instance restore failed");
     SendMessageW(hwnd,WM_CLOSE,0,0);

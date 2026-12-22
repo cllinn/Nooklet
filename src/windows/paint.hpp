@@ -12,7 +12,7 @@ constexpr COLORREF blush = RGB(254,236,235), rose = RGB(177,59,51), red = RGB(21
 constexpr COLORREF cream = RGB(255,247,222), brown = RGB(139,96,11), yellow = RGB(224,165,35);
 }
 
-enum class Icon { pin, sliders, close, add, check, back, forward, archive, quiet, mark, list, undo };
+enum class Icon { pin, sliders, close, add, check, back, forward, archive, quiet, mark, list, undo, calendar, previous };
 class Fonts {
     std::map<int, HFONT> cache;
 public:
@@ -39,6 +39,7 @@ public:
     int measure(std::wstring_view text, int size, bool bold = false);
     void label(std::wstring_view text, RECT r, int size, COLORREF color = color::ink,
                bool bold = false, UINT align = DT_LEFT);
+    void paragraph(std::wstring_view text, RECT r, int size);
     void circle(int cx, int cy, int radius, COLORREF ink, bool solid = false, float weight = 1.5f);
     int clip(RECT area);
     void unclip(int saved) { RestoreDC(dc, saved); }

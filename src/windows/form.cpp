@@ -1,6 +1,7 @@
 #include "windows/window.hpp"
 #include <algorithm>
 #include <charconv>
+#include <windowsx.h>
 
 namespace nooklet::win {
 namespace {
@@ -14,23 +15,56 @@ std::wstring contents(HWND edit) {
     return text;
 }
 
-void setTime(HWND control, Time time) {
+void setDate(HWND control, Time time) {
     auto day = floor<days>(time);
     year_month_day ymd{day};
-    const auto minute = (time - day).count();
     SYSTEMTIME t{};
     t.wYear = static_cast<WORD>(int(ymd.year()));
     t.wMonth = static_cast<WORD>(unsigned(ymd.month()));
     t.wDay = static_cast<WORD>(unsigned(ymd.day()));
-    t.wHour = static_cast<WORD>(minute / 60);
-    t.wMinute = static_cast<WORD>(minute % 60);
     if (!DateTime_SetSystemtime(control,GDT_VALID,&t)) throw Invalid("无法显示日期");
 }
 
-Time readTime(HWND control) {
+local_days readDate(HWND control) {
     SYSTEMTIME t{};
-    if (DateTime_GetSystemtime(control,&t) != GDT_VALID) throw Invalid("请选择有效的时间");
-    return local_days{year{t.wYear}/t.wMonth/t.wDay} + hours{t.wHour} + minutes{t.wMinute};
+    if (DateTime_GetSystemtime(control,&t) != GDT_VALID) throw Invalid("请选择有效的日期");
+    return local_days{year{t.wYear}/t.wMonth/t.wDay};
+}
+
+bool isHour(Field field) {
+    return field == createdHour || field == dueHour || field == previousHour;
+}
+
+int cycle(Field field, int number) {
+    const int limit = isHour(field) ? 24 : 60;
+    return (number % limit + limit) % limit;
+}
+
+std::wstring twoDigits(int value) {
+    return (value < 10 ? L"0" : L"") + std::to_wstring(value);
+}
+
+int clockValue(HWND edit) {
+    wchar_t digits[4]{};
+    const int n = GetWindowTextW(edit,digits,4);
+    if (n < 1 || n > 2) return -1;
+    int value = 0;
+    for (int i = 0; i < n; ++i) {
+        if (digits[i] < L'0' || digits[i] > L'9') return -1;
+        value = value * 10 + digits[i] - L'0';
+    }
+    return value < (isHour(static_cast<Field>(GetDlgCtrlID(edit))) ? 24 : 60) ? value : -1;
+}
+
+LRESULT CALLBACK clockEdit(HWND edit, UINT msg, WPARAM wp, LPARAM lp, UINT_PTR, DWORD_PTR) {
+    if (msg == WM_KILLFOCUS) {
+        const int value = clockValue(edit);
+        if (value >= 0 && value < 10) SetWindowTextW(edit,twoDigits(value).c_str());
+    }
+    auto result = DefSubclassProc(edit,msg,wp,lp);
+    if (msg == WM_SETFOCUS || msg == WM_LBUTTONUP)
+        SendMessageW(edit,EM_SETSEL,0,-1);
+    return result;
 }
 
 void cue(HWND control, const wchar_t* value) {
@@ -52,8 +86,8 @@ std::wstring forEditor(const std::string& text) {
 }
 } // namespace
 
-int Window::formWidth() const { return page == Page::edit ? 334 : 316; }
-int Window::formHeight() const { return page == Page::edit ? 510 : 540; }
+int Window::formWidth() const { return page == Page::edit ? 352 : 316; }
+int Window::formHeight() const { return page == Page::edit ? 566 : 540; }
 int Window::bodyY(int y) const {
     // Keep header and footer fixed when the monitor work area is short.
     const int ideal = formHeight();
@@ -72,17 +106,104 @@ HWND Window::control(Field field, DWORD style, const wchar_t* type) {
     return child;
 }
 
+void Window::makeClock(Field hour, Field minute, int value) {
+    for (auto field : {hour,minute}) {
+        auto edit = control(field,ES_NUMBER | ES_CENTER,L"EDIT");
+        SendMessageW(edit,EM_SETLIMITTEXT,2,0);
+        SetWindowTextW(edit,twoDigits(field == hour ? value / 60 : value % 60).c_str());
+        SetWindowSubclass(edit,clockEdit,1,0);
+    }
+}
+
+int Window::readClock(Field hour, Field minute) const {
+    auto read = [&](Field field) {
+        auto edit = editing.controls.at(field);
+        const auto value = clockValue(edit);
+        if (value < 0) {
+            SetFocus(edit);
+            throw Invalid(isHour(field) ? "小时应为 00 至 23" : "分钟应为 00 至 59");
+        }
+        return value;
+    };
+    return 60 * read(hour) + read(minute);
+}
+
+RECT Window::wheelBox(Field field) const {
+    const int y = field == createdHour || field == createdMinute ? 156 :
+                  field == dueHour || field == dueMinute ? 232 : 251;
+    return fieldBox(w-(isHour(field) ? 120 : 68),y-36,48,72);
+}
+
+void Window::stepClock(Field field, int amount) {
+    auto edit = editing.controls.at(field);
+    const int value = cycle(field,std::max(0,clockValue(edit)) + amount);
+    SetWindowTextW(edit,twoDigits(value).c_str());
+    if (edit == GetFocus()) SendMessageW(edit,EM_SETSEL,0,-1);
+}
+
+bool Window::rollClock(WPARAM wp, LPARAM lp) {
+    POINT pt{GET_X_LPARAM(lp),GET_Y_LPARAM(lp)};
+    ScreenToClient(hwnd,&pt);
+    pt = {logical(pt.x),logical(pt.y)};
+    for (const auto& [field,edit] : editing.controls) {
+        if (field < createdHour || !IsWindowEnabled(edit) || !(GetWindowLongPtrW(edit,GWL_STYLE) & WS_VISIBLE))
+            continue;
+        const auto box = wheelBox(field);
+        if (!PtInRect(&box,pt)) continue;
+        if (editing.wheelField != field) {
+            editing.wheelField = field;
+            wheelRemainder = 0;
+        }
+        wheelRemainder += GET_WHEEL_DELTA_WPARAM(wp);
+        if (auto steps = wheelRemainder / WHEEL_DELTA) {
+            stepClock(field,-steps);
+            wheelRemainder %= WHEEL_DELTA;
+        }
+        return true;
+    }
+    return false;
+}
+
+void Window::drawClock(Canvas& c, Field hour, Field minute) {
+    const auto box = wheelBox(hour);
+    const int y = (box.top + box.bottom) / 2;
+    c.label(L":",rect(w-76,y-12,12,24),15,ink,true,DT_CENTER);
+    for (auto field : {hour,minute}) {
+        const auto bounds = wheelBox(field);
+        const auto edit = editing.controls.at(field);
+        const bool enabled = IsWindowEnabled(edit);
+        const auto value = clockValue(edit);
+        const auto center = rect(bounds.left+4,y-14,40,28);
+        c.round(center,8,enabled ? paper : hover,value < 0 ? red : GetFocus() == edit ? dim : stroke);
+        if (!enabled || value < 0) continue;
+        for (int step : {-1,1}) {
+            const auto action = step < 0 ? Action::earlier : Action::later;
+            RECT area = bounds;
+            if (step < 0) area.bottom = center.top;
+            else area.top = center.bottom;
+            addTarget(area,action,field);
+            const bool over = hot == Target{action,field};
+            if (over) c.round(area,7,hover);
+            c.label(twoDigits(cycle(field,value+step)),area,12,over ? ink : dim,false,DT_CENTER);
+        }
+    }
+}
+
 void Window::makeFields() {
     if (page == Page::edit) {
         const auto& t = editing.task;
         auto name = control(Field::title,ES_AUTOHSCROLL,L"EDIT");
         SendMessageW(name,EM_SETLIMITTEXT,4096,0);
-        cue(name,L"需要做什么？");
+        cue(name,L"输入任务或会议名称");
         SetWindowTextW(name,wide(t.title).c_str());
         for (auto field : {Field::created,Field::due}) {
             auto date = control(field,DTS_SHORTDATEFORMAT,DATETIMEPICK_CLASSW);
-            DateTime_SetFormat(date,L"yyyy'-'MM'-'dd  HH':'mm");
-            setTime(date,field == Field::created ? t.created : t.due.value_or(defaultDue(clock)));
+            DateTime_SetFormat(date,L"yyyy'-'MM'-'dd");
+            const auto value = field == Field::created ? t.created : t.due.value_or(defaultDue(clock));
+            setDate(date,value);
+            const int time = static_cast<int>((value-floor<days>(value)).count());
+            if (field == Field::created) makeClock(createdHour,createdMinute,time);
+            else makeClock(dueHour,dueMinute,time);
         }
         auto note = control(Field::progress,ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,L"EDIT");
         SendMessageW(note,EM_SETLIMITTEXT,16384,0);
@@ -91,9 +212,7 @@ void Window::makeFields() {
         auto minutesField = control(Field::lead,ES_NUMBER | ES_CENTER,L"EDIT");
         SendMessageW(minutesField,EM_SETLIMITTEXT,4,0);
         SetWindowTextW(minutesField,std::to_wstring(editing.prefs.leadMinutes).c_str());
-        auto picker = control(Field::previous,DTS_TIMEFORMAT,DATETIMEPICK_CLASSW);
-        DateTime_SetFormat(picker,L"HH':'mm");
-        setTime(picker, floor<days>(clock) + minutes{editing.prefs.previousDayMinute});
+        makeClock(previousHour,previousMinute,editing.prefs.previousDayMinute);
         auto hotkey = control(Field::shortcut,ES_AUTOHSCROLL | ES_CENTER,L"EDIT");
         SendMessageW(hotkey,EM_SETLIMITTEXT,40,0);
         SetWindowTextW(hotkey,editing.shortcutText.c_str());
@@ -113,14 +232,20 @@ void Window::layoutFields() {
         int size = 14;
         switch (key) {
         case Field::title: area = rect(32,bodyY(94)-12,w-64,24); size = 16; break;
-        case Field::created: area = fieldBox(w-218,139,198,32); break;
+        case Field::created: area = fieldBox(w-260,140,130,32); break;
         case Field::due:
-            area = fieldBox(w-218,184,198,32); visible = !editing.undated; break;
-        case Field::progress: area = rect(31,bodyY(380),w-62,std::max(22,h-93-bodyY(380))); break;
+            area = fieldBox(w-260,216,130,32); visible = editing.task.meeting || !editing.undated; break;
+        case createdHour: case createdMinute: case dueHour: case dueMinute:
+        case previousHour: case previousMinute: {
+            const auto box = wheelBox(key);
+            area = rect(box.left+8,(box.top+box.bottom)/2-10,32,20);
+            if (key == dueHour || key == dueMinute) visible = editing.task.meeting || !editing.undated;
+            if (key == previousHour || key == previousMinute) EnableWindow(child,editing.prefs.yellow);
+            break;
+        }
+        case Field::progress: area = rect(31,bodyY(436),w-62,std::max(22,h-93-bodyY(436))); break;
         case Field::lead:
             area = rect(w-130,bodyY(138)-11,58,22); EnableWindow(child,editing.prefs.red); break;
-        case Field::previous:
-            area = fieldBox(w-121,235,101,33); EnableWindow(child,editing.prefs.yellow); break;
         case Field::shortcut:
             area = rect(w-205,bodyY(426)-11,177,22); break;
         }
@@ -159,28 +284,45 @@ void Window::editor(Canvas& c) {
     auto& t = editing.task;
     if (editing.controls.empty()) return;
     fieldFrame(c,fieldBox(20,70,w-40,46),editing.controls.at(Field::title));
-    c.label(L"创建时间",fieldBox(21,134,92,42),14);
-    c.label(L"截止时间",fieldBox(21,179,92,42),14);
-    if (editing.undated)
-        c.label(L"无截止时间",fieldBox(w-210,179,188,42),14,secondary,false,DT_RIGHT);
-    addTarget(fieldBox(20,222,w-40,35),Action::undated);
-    c.label(L"长期任务",fieldBox(21,222,110,35),14);
-    toggle(c,w-40,bodyY(239),editing.undated,Action::undated);
+    c.label(L"创建时间",fieldBox(21,135,68,42),14);
+    drawClock(c,createdHour,createdMinute);
+    c.label(t.meeting ? L"开始时间" : L"截止时间",fieldBox(21,211,68,42),14);
+    if (!t.meeting && editing.undated)
+        c.label(L"无截止时间",fieldBox(w-210,211,188,42),14,secondary,false,DT_RIGHT);
+    else drawClock(c,dueHour,dueMinute);
+    if (t.meeting) {
+        std::wstring notice = L"已关闭本场会议的所有提醒";
+        if (!t.muted) {
+            notice = L"开始前 " + std::to_wstring(meetingLead.count()) + L" 分钟发送系统通知";
+            const int hour = clockValue(editing.controls.at(dueHour));
+            const int minute = clockValue(editing.controls.at(dueMinute));
+            if (hour >= 0 && minute >= 0) {
+                const int at = hour * 60 + minute - static_cast<int>(meetingLead.count());
+                const auto atText = (at < 0 ? L"前一天 " : L"") + wide(formatClock((at+1440)%1440));
+                c.label(atText,fieldBox(w-122,278,102,35),14,ink,true,DT_RIGHT);
+            }
+        }
+        c.label(notice,fieldBox(21,278,w-130,35),14,secondary);
+    } else {
+        addTarget(fieldBox(20,278,w-40,35),Action::undated);
+        c.label(L"长期任务",fieldBox(21,278,110,35),14);
+        toggle(c,w-40,bodyY(295),editing.undated,Action::undated);
+    }
 
     const int half = (w-52)/2;
-    c.label(L"负责人",fieldBox(21,267,half,24),13,secondary);
-    c.label(L"状态",fieldBox(33+half,267,half,24),13,secondary);
-    segment(c,fieldBox(20,297,half,38),Action::user,Action::ai,t.owner == Owner::ai,L"用户",L"AI");
-    segment(c,fieldBox(32+half,297,half,38),Action::todo,Action::doing,t.state == State::doing,L"待办",L"进行中");
-    c.label(L"进度说明（选填）",fieldBox(21,342,w-147,24),13,secondary);
-    auto mute = fieldBox(w-114,340,96,28);
+    c.label(L"负责人",fieldBox(21,323,half,24),13,secondary);
+    c.label(L"状态",fieldBox(33+half,323,half,24),13,secondary);
+    segment(c,fieldBox(20,353,half,38),Action::user,Action::ai,t.owner == Owner::ai,L"用户",L"AI");
+    segment(c,fieldBox(32+half,353,half,38),Action::todo,Action::doing,t.state == State::doing,L"待办",L"进行中");
+    c.label(L"进度说明（选填）",fieldBox(21,398,w-147,24),13,secondary);
+    auto mute = fieldBox(w-114,396,96,28);
     addTarget(mute,Action::mute);
     if (hot.action == Action::mute) c.round(mute,10,hover);
     const auto fg = t.muted ? ink : secondary;
-    c.circle(w-92,bodyY(354),6,fg,t.muted);
-    if (t.muted) c.icon(Icon::check,w-92,bodyY(354),paper,10,2.1f);
-    c.label(L"不提醒",fieldBox(w-80,340,60,28),13,fg);
-    fieldFrame(c,rect(20,bodyY(371),w-40,h-85-bodyY(371)),editing.controls.at(Field::progress));
+    c.circle(w-92,bodyY(410),6,fg,t.muted);
+    if (t.muted) c.icon(Icon::check,w-92,bodyY(410),paper,10,2.1f);
+    c.label(L"不提醒",fieldBox(w-80,396,60,28),13,fg);
+    fieldFrame(c,rect(20,bodyY(427),w-40,h-85-bodyY(427)),editing.controls.at(Field::progress));
     if (t.id) c.label(L"#"+std::to_wstring(t.id),rect(22,h-55,w-230,39),12,secondary);
 }
 
@@ -188,10 +330,10 @@ void Window::settings(Canvas& c) {
     if (editing.controls.empty()) return;
     auto& r = editing.prefs;
     c.circle(27,bodyY(92),5,red,true);
-    c.label(L"临近截止时标红",fieldBox(44,74,w-110,36),15,ink,true);
+    c.label(L"临近截止或开会时标红",fieldBox(44,74,w-110,36),15,ink,true);
     addTarget(fieldBox(20,72,w-40,40),Action::red);
     toggle(c,w-40,bodyY(92),r.red,Action::red);
-    c.label(L"提前提醒",fieldBox(22,120,120,36),14,secondary);
+    c.label(L"提前标红",fieldBox(22,120,120,36),14,secondary);
     fieldFrame(c,fieldBox(w-138,120,74,36),editing.controls.at(Field::lead));
     c.label(L"分钟",fieldBox(w-53,120,40,36),13,secondary);
     c.line(20,bodyY(176),w-20,bodyY(176),line);
@@ -200,6 +342,7 @@ void Window::settings(Canvas& c) {
     addTarget(fieldBox(20,183,w-40,40),Action::yellow);
     toggle(c,w-40,bodyY(203),r.yellow,Action::yellow);
     c.label(L"开始提醒",fieldBox(22,233,120,36),14,secondary);
+    drawClock(c,previousHour,previousMinute);
     c.line(20,bodyY(289),w-20,bodyY(289),line);
     auto area = fieldBox(12,302,w-24,46);
     addTarget(area,Action::archive);
@@ -227,8 +370,9 @@ Reminders Window::readReminders() const {
     auto end = value.data()+value.size();
     auto result = std::from_chars(value.data(),end,settings.leadMinutes);
     if (result.ec != std::errc{} || result.ptr != end) throw Invalid("请填写提前提醒的分钟数");
-    auto previousAt = readTime(editing.controls.at(Field::previous));
-    settings.previousDayMinute = static_cast<int>((previousAt-floor<days>(previousAt)).count());
+    if (settings.yellow || (clockValue(editing.controls.at(previousHour)) >= 0 &&
+                            clockValue(editing.controls.at(previousMinute)) >= 0))
+        settings.previousDayMinute = readClock(previousHour,previousMinute);
     validate(settings);
     return settings;
 }
@@ -275,18 +419,19 @@ void Window::commitForm() {
         auto first = text.find_first_not_of(L" \t\r\n　");
         if (first == std::wstring::npos) {
             SetFocus(inputs.at(Field::title));
-            throw Invalid("请填写任务名称");
+            throw Invalid(task.meeting ? "请填写会议名称" : "请填写任务名称");
         }
         task.title = utf8(text.substr(first, text.find_last_not_of(L" \t\r\n　") - first + 1));
-        task.created = readTime(inputs.at(Field::created));
-        if (editing.undated) task.due.reset();
-        else task.due = readTime(inputs.at(Field::due));
+        task.created = readDate(inputs.at(Field::created)) + minutes{readClock(createdHour,createdMinute)};
+        if (!task.meeting && editing.undated) task.due.reset();
+        else task.due = readDate(inputs.at(Field::due)) + minutes{readClock(dueHour,dueMinute)};
         auto progressText = contents(inputs.at(Field::progress));
         if (progressText != forEditor(task.progress)) task.progress = utf8(progressText);
         db.put(task);
+        if (preview && task.due) preview->day = floor<days>(*task.due);
     } else if (page == Page::settings) {
         commitSettings();
     }
-    choosePage(Page::tasks);
+    choosePage(preview ? Page::calendar : Page::tasks);
 }
 } // namespace nooklet::win

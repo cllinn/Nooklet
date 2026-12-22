@@ -19,6 +19,7 @@ public:
     bool importMail(const std::string& messageKey, const std::vector<Task>& tasks);
     Task get(Id id) const;
     std::vector<Task> list(View view = View::active) const;
+    void markMeetingNotified(const Task& task);
     Reminders reminders() const;
     void setReminders(const Reminders& options, const Reminders& expected);
     std::string selectionShortcut() const;
