@@ -32,7 +32,7 @@ local_days readDate(HWND control) {
 }
 
 bool isHour(Field field) {
-    return field == createdHour || field == dueHour || field == previousHour;
+    return field == createdHour || field == dueHour || field == endHour || field == previousHour;
 }
 
 int cycle(Field field, int number) {
@@ -87,7 +87,7 @@ std::wstring forEditor(const std::string& text) {
 } // namespace
 
 int Window::formWidth() const { return page == Page::edit ? 352 : 316; }
-int Window::formHeight() const { return page == Page::edit ? 566 : 540; }
+int Window::formHeight() const { return page == Page::edit ? 680 : 590; }
 int Window::bodyY(int y) const {
     // Keep header and footer fixed when the monitor work area is short.
     const int ideal = formHeight();
@@ -130,7 +130,8 @@ int Window::readClock(Field hour, Field minute) const {
 
 RECT Window::wheelBox(Field field) const {
     const int y = field == createdHour || field == createdMinute ? 156 :
-                  field == dueHour || field == dueMinute ? 232 : 251;
+                  field == dueHour || field == dueMinute ? 232 :
+                  field == endHour || field == endMinute ? 308 : 251;
     return fieldBox(w-(isHour(field) ? 120 : 68),y-36,48,72);
 }
 
@@ -194,16 +195,18 @@ void Window::makeFields() {
         const auto& t = editing.task;
         auto name = control(Field::title,ES_AUTOHSCROLL,L"EDIT");
         SendMessageW(name,EM_SETLIMITTEXT,4096,0);
-        cue(name,L"输入任务或会议名称");
+        cue(name,L"输入任务或日程名称");
         SetWindowTextW(name,wide(t.title).c_str());
-        for (auto field : {Field::created,Field::due}) {
+        for (auto field : {Field::created,Field::due,Field::end}) {
             auto date = control(field,DTS_SHORTDATEFORMAT,DATETIMEPICK_CLASSW);
             DateTime_SetFormat(date,L"yyyy'-'MM'-'dd");
-            const auto value = field == Field::created ? t.created : t.due.value_or(defaultDue(clock));
+            const auto value = field == Field::created ? t.created :
+                field == Field::due ? t.due.value_or(defaultDue(clock)) : t.end.value_or(t.due.value_or(defaultDue(clock)) + hours{1});
             setDate(date,value);
             const int time = static_cast<int>((value-floor<days>(value)).count());
             if (field == Field::created) makeClock(createdHour,createdMinute,time);
-            else makeClock(dueHour,dueMinute,time);
+            else if (field == Field::due) makeClock(dueHour,dueMinute,time);
+            else makeClock(endHour,endMinute,time);
         }
         auto note = control(Field::progress,ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN,L"EDIT");
         SendMessageW(note,EM_SETLIMITTEXT,16384,0);
@@ -235,15 +238,23 @@ void Window::layoutFields() {
         case Field::created: area = fieldBox(w-260,140,130,32); break;
         case Field::due:
             area = fieldBox(w-260,216,130,32); visible = editing.task.meeting || !editing.undated; break;
+        case Field::end:
+            area = fieldBox(w-260,292,130,32); visible = editing.task.meeting; break;
         case createdHour: case createdMinute: case dueHour: case dueMinute:
+        case endHour: case endMinute:
         case previousHour: case previousMinute: {
             const auto box = wheelBox(key);
             area = rect(box.left+8,(box.top+box.bottom)/2-10,32,20);
             if (key == dueHour || key == dueMinute) visible = editing.task.meeting || !editing.undated;
+            if (key == endHour || key == endMinute) visible = editing.task.meeting;
             if (key == previousHour || key == previousMinute) EnableWindow(child,editing.prefs.yellow);
             break;
         }
-        case Field::progress: area = rect(31,bodyY(436),w-62,std::max(22,h-93-bodyY(436))); break;
+        case Field::progress: {
+            const int top = editing.task.meeting ? 503 : 436;
+            area = rect(31,bodyY(top),w-62,std::max(22,h-93-bodyY(top)));
+            break;
+        }
         case Field::lead:
             area = rect(w-130,bodyY(138)-11,58,22); EnableWindow(child,editing.prefs.red); break;
         case Field::shortcut:
@@ -291,18 +302,20 @@ void Window::editor(Canvas& c) {
         c.label(L"无截止时间",fieldBox(w-210,211,188,42),14,secondary,false,DT_RIGHT);
     else drawClock(c,dueHour,dueMinute);
     if (t.meeting) {
-        std::wstring notice = L"已关闭本场会议的所有提醒";
+        c.label(L"结束时间",fieldBox(21,287,68,42),14);
+        drawClock(c,endHour,endMinute);
+        std::wstring notice = L"已关闭本日程的所有提醒";
         if (!t.muted) {
-            notice = L"开始前 " + std::to_wstring(meetingLead.count()) + L" 分钟发送系统通知";
+            notice = L"开始前 " + std::to_wstring(scheduleLead.count()) + L" 分钟提醒";
             const int hour = clockValue(editing.controls.at(dueHour));
             const int minute = clockValue(editing.controls.at(dueMinute));
             if (hour >= 0 && minute >= 0) {
-                const int at = hour * 60 + minute - static_cast<int>(meetingLead.count());
+                const int at = hour * 60 + minute - static_cast<int>(scheduleLead.count());
                 const auto atText = (at < 0 ? L"前一天 " : L"") + wide(formatClock((at+1440)%1440));
-                c.label(atText,fieldBox(w-122,278,102,35),14,ink,true,DT_RIGHT);
+                notice += L"  " + atText;
             }
         }
-        c.label(notice,fieldBox(21,278,w-130,35),14,secondary);
+        c.label(notice,fieldBox(21,354,w-42,35),14,secondary);
     } else {
         addTarget(fieldBox(20,278,w-40,35),Action::undated);
         c.label(L"长期任务",fieldBox(21,278,110,35),14);
@@ -310,19 +323,20 @@ void Window::editor(Canvas& c) {
     }
 
     const int half = (w-52)/2;
-    c.label(L"负责人",fieldBox(21,323,half,24),13,secondary);
-    c.label(L"状态",fieldBox(33+half,323,half,24),13,secondary);
-    segment(c,fieldBox(20,353,half,38),Action::user,Action::ai,t.owner == Owner::ai,L"用户",L"AI");
-    segment(c,fieldBox(32+half,353,half,38),Action::todo,Action::doing,t.state == State::doing,L"待办",L"进行中");
-    c.label(L"进度说明（选填）",fieldBox(21,398,w-147,24),13,secondary);
-    auto mute = fieldBox(w-114,396,96,28);
+    const int sectionY = t.meeting ? 399 : 323;
+    c.label(L"负责人",fieldBox(21,sectionY,half,24),13,secondary);
+    c.label(L"状态",fieldBox(33+half,sectionY,half,24),13,secondary);
+    segment(c,fieldBox(20,sectionY+30,half,38),Action::user,Action::ai,t.owner == Owner::ai,L"用户",L"AI");
+    segment(c,fieldBox(32+half,sectionY+30,half,38),Action::todo,Action::doing,t.state == State::doing,L"待办",L"进行中");
+    c.label(L"进度说明（选填）",fieldBox(21,sectionY+75,w-147,24),13,secondary);
+    auto mute = fieldBox(w-114,sectionY+73,96,28);
     addTarget(mute,Action::mute);
     if (hot.action == Action::mute) c.round(mute,10,hover);
     const auto fg = t.muted ? ink : secondary;
-    c.circle(w-92,bodyY(410),6,fg,t.muted);
+    c.circle(w-92,bodyY(sectionY+87),6,fg,t.muted);
     if (t.muted) c.icon(Icon::check,w-92,bodyY(410),paper,10,2.1f);
-    c.label(L"不提醒",fieldBox(w-80,396,60,28),13,fg);
-    fieldFrame(c,rect(20,bodyY(427),w-40,h-85-bodyY(427)),editing.controls.at(Field::progress));
+    c.label(L"不提醒",fieldBox(w-80,sectionY+73,60,28),13,fg);
+    fieldFrame(c,rect(20,bodyY(sectionY+104),w-40,h-85-bodyY(sectionY+104)),editing.controls.at(Field::progress));
     if (t.id) c.label(L"#"+std::to_wstring(t.id),rect(22,h-55,w-230,39),12,secondary);
 }
 
@@ -361,6 +375,11 @@ void Window::settings(Canvas& c) {
     fieldFrame(c,fieldBox(w-213,409,193,34),editing.controls.at(Field::shortcut));
     c.label(useTray && !selectionHotkeyId ? L"当前快捷键未生效，请更换" : L"输入至少两个修饰键，再加一个字母或数字",
             fieldBox(21,446,w-42,21),12,secondary);
+    c.line(20,bodyY(472),w-20,bodyY(472),line);
+    c.circle(27,bodyY(495),5,secondary,true);
+    c.label(L"登录 Windows 时自动启动",fieldBox(44,477,w-110,36),15,ink,true);
+    addTarget(fieldBox(20,475,w-40,40),Action::autostart);
+    toggle(c,w-40,bodyY(495),editing.autostart,Action::autostart);
     c.label(L"Nooklet  v" + wide(NOOKLET_VERSION),rect(21,h-55,w-224,40),12,secondary);
 }
 
@@ -390,6 +409,10 @@ void Window::commitSettings() {
             selectionHotkeyId = 1;
             updateTrayShortcut();
         }
+        if (editing.autostart != startsWithWindows) {
+            setStartupEnabled(editing.autostart);
+            startsWithWindows = editing.autostart;
+        }
         return;
     }
 
@@ -409,6 +432,10 @@ void Window::commitSettings() {
     selectionHotkeyId = useTray ? replacementId : 0;
     selectionShortcut = proposed;
     if (useTray) updateTrayShortcut();
+    if (editing.autostart != startsWithWindows) {
+        setStartupEnabled(editing.autostart);
+        startsWithWindows = editing.autostart;
+    }
 }
 
 void Window::commitForm() {
@@ -419,12 +446,18 @@ void Window::commitForm() {
         auto first = text.find_first_not_of(L" \t\r\n　");
         if (first == std::wstring::npos) {
             SetFocus(inputs.at(Field::title));
-            throw Invalid(task.meeting ? "请填写会议名称" : "请填写任务名称");
+            throw Invalid(task.meeting ? "请填写日程名称" : "请填写任务名称");
         }
         task.title = utf8(text.substr(first, text.find_last_not_of(L" \t\r\n　") - first + 1));
         task.created = readDate(inputs.at(Field::created)) + minutes{readClock(createdHour,createdMinute)};
         if (!task.meeting && editing.undated) task.due.reset();
         else task.due = readDate(inputs.at(Field::due)) + minutes{readClock(dueHour,dueMinute)};
+        if (task.meeting) {
+            const auto startDate = floor<days>(*task.due);
+            auto endDate = readDate(inputs.at(Field::end));
+            if (endDate < startDate) endDate = startDate;
+            task.end = endDate + minutes{readClock(endHour,endMinute)};
+        } else task.end.reset();
         auto progressText = contents(inputs.at(Field::progress));
         if (progressText != forEditor(task.progress)) task.progress = utf8(progressText);
         db.put(task);

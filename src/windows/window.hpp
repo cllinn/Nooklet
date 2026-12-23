@@ -13,7 +13,7 @@ namespace nooklet::win {
 
 enum class Page { tasks, edit, settings, archive, calendar };
 enum class Action {
-    none, back, pin, settings, close, add, row, done, restore, save, cancel,
+    none, back, pin, settings, close, add, row, done, restore, save, cancel, autostart,
     user, ai, todo, doing, undated, mute, red, yellow, archive, undo, scrollbar, exitApp, mailInbox,
     taskType, meetingType, earlier, later, calendar, prevMonth, nextMonth, today, pickDay
 };
@@ -27,12 +27,13 @@ struct Button {
     Target target;
 };
 
-enum Field : int { title = 101, created, due, progress, lead, shortcut,
-                   createdHour, createdMinute, dueHour, dueMinute, previousHour, previousMinute };
+enum Field : int { title = 101, created, due, end, progress, lead, shortcut,
+                   createdHour, createdMinute, dueHour, dueMinute, endHour, endMinute, previousHour, previousMinute };
 
 struct Draft {
     Task task;
     bool undated = false;
+    bool autostart{};
     Reminders prefs;
     Reminders original;
     std::wstring shortcutText;
@@ -43,6 +44,7 @@ struct Draft {
 struct SettingsDraft {
     Reminders prefs, original;
     std::wstring shortcutText;
+    bool autostart{};
 };
 
 struct CalendarView {
@@ -166,6 +168,7 @@ private:
     Page page = Page::tasks;
     Draft editing;
     std::optional<SettingsDraft> settingsDraft;
+    bool startsWithWindows{};
     std::optional<CalendarView> preview;
     Fonts fonts;
     std::vector<Button> targets;

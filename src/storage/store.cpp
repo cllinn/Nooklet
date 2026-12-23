@@ -56,15 +56,16 @@ public:
         t.title = text(1);
         t.created = parseTime(text(2));
         t.due = time(3);
-        t.owner = text(4) == "ai" ? Owner::ai : Owner::user;
-        const auto state = text(5);
+        t.end = time(4);
+        t.owner = text(5) == "ai" ? Owner::ai : Owner::user;
+        const auto state = text(6);
         t.state = state == "done" ? State::done : state == "doing" ? State::doing : State::todo;
-        t.progress = text(6);
-        t.muted = number(7) != 0;
-        t.completed = time(8);
-        t.revision = number(9);
-        t.meeting = number(10) != 0;
-        t.meetingNotified = number(11) != 0;
+        t.progress = text(7);
+        t.muted = number(8) != 0;
+        t.completed = time(9);
+        t.revision = number(10);
+        t.meeting = number(11) != 0;
+        t.meetingNotified = number(12) != 0;
         validate(t);
         return t;
     }
@@ -78,8 +79,8 @@ std::int64_t scalar(sqlite3* db, const char* sql) {
 
 void initialize(sqlite3* db) {
     auto version = scalar(db, "PRAGMA user_version");
-    if (version > 4) throw std::runtime_error("请升级 Nooklet 后再打开新版数据库");
-    if (version == 4) return;
+    if (version > 5) throw std::runtime_error("请升级 Nooklet 后再打开新版数据库");
+    if (version == 5) return;
     // Two processes may be starting simultaneously, so check again inside the lock.
     exec(db, "BEGIN IMMEDIATE");
     if (scalar(db, "PRAGMA user_version") == 0) {
@@ -129,10 +130,16 @@ void initialize(sqlite3* db) {
             PRAGMA user_version = 4;
         )sql");
     }
+    if (scalar(db, "PRAGMA user_version") == 4) {
+        exec(db, R"sql(
+            ALTER TABLE tasks ADD COLUMN task_end TEXT;
+            PRAGMA user_version = 5;
+        )sql");
+    }
     exec(db, "COMMIT");
 }
 
-constexpr auto columns = "SELECT id,title,created,due,owner,state,progress,muted,completed,revision,"
+constexpr auto columns = "SELECT id,title,created,due,task_end,owner,state,progress,muted,completed,revision,"
                          "meeting,meeting_notified FROM tasks ";
 } // namespace
 
@@ -153,22 +160,23 @@ Task Store::put(Task task) {
     validate(task);
     const bool insert = !task.id;
     Query q(db_, insert ?
-        "INSERT INTO tasks(title,created,due,owner,state,progress,muted,completed,meeting) VALUES(?,?,?,?,?,?,?,?,?)" :
-        "UPDATE tasks SET title=?,created=?,due=?,owner=?,state=?,progress=?,muted=?,completed=?,"
-        "meeting=?9,meeting_notified=CASE WHEN meeting=?9 AND due IS ?3 THEN meeting_notified ELSE 0 END,"
+        "INSERT INTO tasks(title,created,due,task_end,owner,state,progress,muted,completed,meeting) VALUES(?,?,?,?,?,?,?,?,?,?)" :
+        "UPDATE tasks SET title=?,created=?,due=?,task_end=?,owner=?,state=?,progress=?,muted=?,completed=?,"
+        "meeting=?10,meeting_notified=CASE WHEN meeting=?10 AND due IS ?3 AND task_end IS ?4 THEN meeting_notified ELSE 0 END,"
         "revision=revision+1 WHERE id=? AND revision=?");
     q.bind(1, task.title);
     q.bind(2, formatTime(task.created));
     q.bind(3, task.due);
-    q.bind(4, name(task.owner));
-    q.bind(5, name(task.state));
-    q.bind(6, task.progress);
-    q.bind(7, task.muted);
-    q.bind(8, task.completed);
-    q.bind(9, task.meeting);
+    q.bind(4, task.end);
+    q.bind(5, name(task.owner));
+    q.bind(6, name(task.state));
+    q.bind(7, task.progress);
+    q.bind(8, task.muted);
+    q.bind(9, task.completed);
+    q.bind(10, task.meeting);
     if (!insert) {
-        q.bind(10, task.id);
-        q.bind(11, task.revision);
+        q.bind(11, task.id);
+        q.bind(12, task.revision);
     }
     q.next();
     if (!sqlite3_changes(db_)) throw Conflict("其他窗口或 Agent 已更新此任务，请重新打开后再编辑。");
@@ -180,9 +188,10 @@ Task Store::put(Task task) {
 
 void Store::markMeetingNotified(const Task& task) {
     // A reminder must neither invalidate an open editor nor silence a rescheduled meeting.
-    Query q(db_, "UPDATE tasks SET meeting_notified=1 WHERE id=? AND meeting=1 AND due=?");
+    Query q(db_, "UPDATE tasks SET meeting_notified=1 WHERE id=? AND meeting=1 AND due=? AND task_end IS ?3");
     q.bind(1, task.id);
     q.bind(2, task.due);
+    q.bind(3, task.end);
     q.next();
 }
 

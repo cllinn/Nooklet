@@ -43,12 +43,13 @@ std::pair<std::wstring, std::wstring> wrap(Canvas& c, const std::wstring& s, int
 }
 
 std::wstring metadata(const Task& task, Time clock, bool archive, bool compact) {
-    std::wstring result = task.meeting ? L"会议  ·  " : L"";
+    std::wstring result = task.meeting ? L"日程  ·  " : L"";
     if (!task.meeting || !compact)
         result += task.owner == Owner::ai ? L"AI  ·  " : L"用户  ·  ";
     if (archive && task.completed) result += when(*task.completed, clock, false) + L" 完成";
     else {
         result += task.due ? when(*task.due, clock, !task.meeting && *task.due < clock) : L"长期";
+        if (task.meeting && task.end) result += L" 至 " + when(*task.end, clock, false);
         if (task.meeting && task.due && clock >= *task.due) result += L" 已开始";
         if (task.state == State::doing && !compact) result += L"  ·  进行中";
     }
@@ -85,7 +86,7 @@ void Window::header(Canvas& c) {
                                 editing.task.id ? L"编辑" : L"新建";
         c.label(caption,rect(50,10,w-104,36),17,ink,true);
         if (page == Page::edit)
-            segment(c,rect((w-144)/2,10,144,36),Action::taskType,Action::meetingType,editing.task.meeting,L"任务",L"会议");
+            segment(c,rect((w-144)/2,10,144,36),Action::taskType,Action::meetingType,editing.task.meeting,L"任务",L"日程");
     }
     iconButton(c,w-28,28,Action::close,Icon::close);
     if (inForm()) c.line(20,55,w-20,55,line);
@@ -117,7 +118,7 @@ void Window::list(Canvas& c) {
         }
         const int y = viewH > 105 ? center + 8 : center - 20;
         c.label(archive ? L"还没有已完成的任务" : L"暂无待办",rect(12,y,w-24,25),15,ink,true,DT_CENTER);
-        if (!archive) c.label(L"从下面添加任务或会议",rect(12,y+26,w-24,22),13,secondary,false,DT_CENTER);
+        if (!archive) c.label(L"从下面添加任务或日程",rect(12,y+26,w-24,22),13,secondary,false,DT_CENTER);
         return;
     }
     // Keep the row height stable when the pointer reveals the trailing button.
@@ -215,7 +216,7 @@ void Window::footer(Canvas& c) {
             addTarget(area,Action::add);
             c.round(area,20,hot.action == Action::add ? RGB(237,237,237) : hover);
             c.icon(Icon::add,38,h-36,ink,18,1.8f);
-            c.label(L"新建任务或会议",rect(56,h-55,w-146,39),14,ink);
+            c.label(L"新建任务或日程",rect(56,h-55,w-146,39),14,ink);
             c.label(L"Ctrl + N",rect(w-108,h-55,73,39),12,secondary,false,DT_RIGHT);
         }
     }

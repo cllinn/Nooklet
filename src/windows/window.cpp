@@ -57,6 +57,7 @@ GraphicsSession::~GraphicsSession() { Gdiplus::GdiplusShutdown(token); }
 
 Window::Window(const std::string& path)
     : className(instanceName(path)), db(path), place(restorePlacement(db.windowState())) {
+    startsWithWindows = startupEnabled();
     const auto saved = db.selectionShortcut();
     if (!saved.empty()) selectionShortcut = parseShortcut(wide(saved));
 }
@@ -157,8 +158,8 @@ void Window::notifyMeetings() {
     notice.uFlags = NIF_INFO;
     notice.dwInfoFlags = NIIF_INFO;
     const auto title = pending.size() == 1 ?
-        L"会议提醒 · " + std::to_wstring((*pending.front()->due-clock).count()) + L" 分钟后开始" :
-        L"会议提醒 · " + std::to_wstring(pending.size()) + L" 场会议即将开始";
+        L"日程提醒 · " + std::to_wstring((*pending.front()->due-clock).count()) + L" 分钟后开始" :
+        L"日程提醒 · " + std::to_wstring(pending.size()) + L" 个日程即将开始";
     std::wstring body;
     for (auto task : pending) {
         if (!body.empty()) body += L'\n';
@@ -468,7 +469,7 @@ void Window::resetGeometry() {
 void Window::choosePage(Page next, const Task* t) {
     Task copy = t ? *t : draft(now());
     if (page == Page::settings && next == Page::archive) {
-        settingsDraft = SettingsDraft{readReminders(),editing.original,readShortcutText()};
+        settingsDraft = SettingsDraft{readReminders(),editing.original,readShortcutText(),editing.autostart};
     } else if (next != Page::settings) settingsDraft.reset();
     recent.reset();
     KillTimer(hwnd,undoTimer);
@@ -490,10 +491,12 @@ void Window::choosePage(Page next, const Task* t) {
         editing.undated = !copy.due;
         editing.prefs = editing.original = prefs;
         editing.shortcutText = formatShortcut(selectionShortcut);
+        editing.autostart = startsWithWindows;
         if (next == Page::settings && settingsDraft) {
             editing.prefs = settingsDraft->prefs;
             editing.original = settingsDraft->original;
             editing.shortcutText = settingsDraft->shortcutText;
+            editing.autostart = settingsDraft->autostart;
             settingsDraft.reset();
         }
     }
@@ -575,7 +578,10 @@ void Window::action(Target target) {
         choosePage(page == Page::archive ? Page::settings :
                    page == Page::edit && preview ? Page::calendar : Page::tasks);
         break;
-    case Action::close: SendMessageW(hwnd,WM_CLOSE,0,0); break;
+    case Action::close:
+        if (page == Page::calendar) action({Action::back});
+        else SendMessageW(hwnd,WM_CLOSE,0,0);
+        break;
     case Action::exitApp: DestroyWindow(hwnd); break;
     case Action::pin:
         place.pinned = !place.pinned;
@@ -596,10 +602,11 @@ void Window::action(Target target) {
                     + L"\n\n负责人    " + (it->owner == Owner::ai ? L"AI" : L"用户")
                     + L"\n创建于    " + wide(formatTime(it->created))
                     + (it->meeting ? L"\n开始于    " : L"\n截止于    ") + (it->due ? wide(formatTime(*it->due)) : L"长期")
+                    + (it->meeting && it->end ? L"\n结束于    " + wide(formatTime(*it->end)) : L"")
                     + L"\n完成于    " + wide(formatTime(*it->completed))
                     + (it->progress.empty() ? L"" : L"\n\n" + wide(it->progress));
                 menuOpen = true;
-                MessageBoxW(hwnd,info.c_str(),it->meeting ? L"已归档会议" : L"已归档任务",MB_OK);
+                MessageBoxW(hwnd,info.c_str(),it->meeting ? L"已归档日程" : L"已归档任务",MB_OK);
                 menuOpen = false;
             }
         } else changeTask(*it,target.action == Action::done);
@@ -622,6 +629,7 @@ void Window::action(Target target) {
     case Action::doing: t.state = State::doing; break;
     case Action::red: editing.prefs.red = !editing.prefs.red; layoutFields(); break;
     case Action::yellow: editing.prefs.yellow = !editing.prefs.yellow; layoutFields(); break;
+    case Action::autostart: editing.autostart = !editing.autostart; break;
     default: break;
     }
     if (IsWindow(hwnd)) redraw();

@@ -22,10 +22,10 @@ nooklet settings [--red on|off] [--lead 0..1440] [--yellow on|off] [--previous H
 nooklet mail-seen SHA256
 nooklet mail-import SHA256 < UTF8_TASK_ROWS
 
-Fields: --title TEXT (update only), --type task|meeting, --created TIME, --due TIME|none, --owner user|ai,
+Fields: --title TEXT (update only), --type task|schedule, --created TIME, --due TIME|none, --end TIME, --owner user|ai,
         --state todo|doing, --progress TEXT, --clear-progress, --mute on|off
 Time:   YYYY-MM-DDTHH:mm (local). Omit --due for the next 17:00 on add.
-        For meetings --due is the start time and cannot be none.
+        For schedules --due is the start time and --end is the end time.
 Output: UTF-8 JSON. Exit 0 success, 2 invalid input, 3 missing ID, 4 conflict, 1 other.
 )";
 
@@ -47,8 +47,9 @@ const char* boolean(bool v) { return v ? "true" : "false"; }
 
 std::string json(const Task& t, const Reminders& r, Time at) {
     return "{\"id\":" + std::to_string(t.id) + ",\"title\":" + quote(t.title) +
-           ",\"type\":" + quote(t.meeting ? "meeting" : "task") +
+           ",\"type\":" + quote(t.meeting ? "schedule" : "task") +
            ",\"created\":" + jsonTime(t.created) + ",\"due\":" + jsonTime(t.due) +
+           ",\"end\":" + jsonTime(t.end) +
            ",\"owner\":" + quote(name(t.owner)) + ",\"state\":" + quote(name(t.state)) +
            ",\"progress\":" + quote(t.progress) + ",\"muted\":" + boolean(t.muted) +
            ",\"completed\":" + jsonTime(t.completed) + ",\"revision\":" + std::to_string(t.revision) +
@@ -124,14 +125,18 @@ public:
 
 void fields(Task& t, Options& opts) {
     if (auto v = opts.take("--type")) {
-        if (*v == "task") t.meeting = false;
-        else if (*v == "meeting") t.meeting = true;
-        else throw Invalid("类型需为 task 或 meeting");
+        if (*v == "task") { t.meeting = false; t.end.reset(); }
+        else if (*v == "schedule" || *v == "meeting") t.meeting = true;
+        else throw Invalid("类型需为 task 或 schedule");
     }
     if (auto v = opts.take("--created")) t.created = parseTime(*v);
     if (auto v = opts.take("--due")) {
         if (*v == "none") t.due.reset();
         else t.due = parseTime(*v);
+    }
+    if (auto v = opts.take("--end")) {
+        if (*v == "none") t.end.reset();
+        else t.end = parseTime(*v);
     }
     if (auto v = opts.take("--owner")) t.owner = owner(*v);
     if (auto v = opts.take("--state")) {

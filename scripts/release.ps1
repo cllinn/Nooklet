@@ -86,8 +86,17 @@ if ($DesktopSmoke) {
     if ($LASTEXITCODE) { throw 'Unpacked desktop checks failed.' }
 }
 
-# Publish only after all checks. Keep older versions in the same dist directory.
+# Publish only after all checks. Move older versions out of the current release directory.
 [void][IO.Directory]::CreateDirectory($destination)
+$deprecated = Join-Path $destination '废弃'
+$currentVersion = [version]$version
+foreach ($entry in Get-ChildItem -LiteralPath $destination -Force) {
+    if ($entry.Name -match '^Nooklet-v(?<version>\d+\.\d+\.\d+)(?:-|$)' -and
+        ([version]$Matches.version) -lt $currentVersion) {
+        [void][IO.Directory]::CreateDirectory($deprecated)
+        Move-Item -LiteralPath $entry.FullName -Destination (Join-Path $deprecated $entry.Name) -Force
+    }
+}
 $hashes = foreach ($artifact in @($archive,$sourceZip)) {
     $hash = (Get-FileHash -Algorithm SHA256 -LiteralPath $artifact).Hash.ToLowerInvariant()
     $fileName = [IO.Path]::GetFileName($artifact)

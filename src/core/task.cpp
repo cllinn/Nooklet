@@ -92,8 +92,11 @@ void validate(const Task& t) {
     if ((t.state == State::done) != t.completed.has_value())
         throw Invalid("任务状态与实际完成时间不符");
     checkTime(t.created);
-    if (t.meeting && !t.due) throw Invalid("会议必须设置开始时间");
+    if (t.meeting && !t.due) throw Invalid("日程必须设置开始时间");
     if (t.due) checkTime(*t.due);
+    if (t.end) checkTime(*t.end);
+    if (t.meeting && t.end && *t.end < *t.due) throw Invalid("日程结束时间不能早于开始时间");
+    if (!t.meeting && t.end) throw Invalid("普通任务不能设置结束时间");
     if (t.completed) checkTime(*t.completed);
 }
 
@@ -116,7 +119,7 @@ Alert reminder(const Task& task, const Reminders& opts, Time at) {
     return Alert::none;
 }
 
-bool meetingReminder(const Task& task, Time at) {
+bool scheduleReminder(const Task& task, Time at) {
     return task.meeting && task.due && !task.meetingNotified && !task.muted && task.state != State::done &&
            at >= *task.due - meetingLead && at < *task.due;
 }

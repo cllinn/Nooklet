@@ -51,10 +51,17 @@ WRITTEN_TIME = re.compile(r"(?P<period>凌晨|早上|上午|中午|下午|晚上
 NUMERALS = dict(zip("零一二三四五六七八九", range(10))) | {"〇": 0, "两": 2}
 COMPLETED = re.compile(r"(?<!未)(?:已经|已)(?:完成|提交|发送|处理|恢复|解决|确认|通过|批准|发出|交付|寄出|支付|付款|更新|签署)")
 PENDING = re.compile(r"请|务必|需要|必须|记得|别忘|计划|打算|准备|应该|将于|尚未|还没|尽快|最迟")
+QUOTE_WIDTH = str.maketrans("０１２３４５６７８９：", "0123456789:")
+QUOTE_SPACES = re.compile(r"(?<=[\u3400-\u9fff]) | (?=[\u3400-\u9fff])|(?<=[0-9]) (?=:)|(?<=:) (?=[0-9])")
 
 
 def one_line(value):
     return " ".join(value.replace("\x00", " ").split())
+
+
+def normalize_quote(value):
+    # Ignore spacing around Han characters and clock colons, preserving word and number boundaries.
+    return QUOTE_SPACES.sub("", one_line(value).translate(QUOTE_WIDTH))
 
 
 def model_prompt(reference, text):
@@ -104,7 +111,6 @@ def number(value):
 
 
 def time_from_quote(quote, model_time):
-    quote = quote.translate(str.maketrans("０１２３４５６７８９：", "0123456789:"))
     match = re.search(
         r"(?P<period>凌晨|早上|上午|下午|晚上|傍晚|明早|明晚|今早|今晚)?\s*"
         r"(?<![0-9])(?P<hour>[0-9]{1,2}):(?P<minute>[0-9]{2})(?![0-9])\s*"
@@ -136,10 +142,15 @@ def task_from_reply(reply, text, today):
     if not isinstance(reply, dict) or any(not isinstance(reply.get(key), str) for key in SCHEMA["required"]):
         raise ValueError("模型返回的任务结构无效")
     kind, quote, title, deadline, date, time = (one_line(reply[key]) for key in SCHEMA["required"])
-    if kind != "task" or not title or not quote or quote not in text or len(title) > 100:
+    quote = normalize_quote(quote)
+    # The model may condense or paraphrase the source into a useful task title
+    # and action quote. The source text is still supplied as the model's only
+    # evidence, while the structured fields are validated below.
+    if kind != "task" or not title or not quote or len(title) > 100:
         return None
     if COMPLETED.search(quote) and not PENDING.search(quote):
         return None
+    deadline = normalize_quote(deadline)
     if deadline not in quote:
         deadline = ""
     dates = date_from_quote(quote, today)

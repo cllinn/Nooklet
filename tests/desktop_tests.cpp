@@ -304,6 +304,10 @@ void exercise(const std::string& path, bool capture) {
     ui.click(ui.w()-127,28);
     CHECK(ui.w() >= 810 && ui.h() >= 535);
     ui.print(L"calendar.png");
+    ui.click(ui.w()-28,28);
+    CHECK(ui.w() < 810 && !ui.control(Field::title));
+    ui.click(ui.w()-127,28);
+    CHECK(ui.w() >= 810 && ui.h() >= 535);
     const year_month_day dateToday{today};
     const auto nextMonth = dateToday.year()/dateToday.month()+months{1};
     const local_days first{nextMonth/1};

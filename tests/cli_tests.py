@@ -73,18 +73,23 @@ class Commands(unittest.TestCase):
         self.assertEqual(self.cli("list", "--view", "archive"), [])
         self.assertEqual(self.cli("get", item["id"]), item)
 
-    def test_meetings(self):
-        item = self.cli("add", "周会", "--type", "meeting", "--due", "2024-01-05T09:10")
+    def test_schedules(self):
+        item = self.cli("add", "周会", "--type", "schedule", "--due", "2024-01-05T09:10",
+                        "--end", "2024-01-05T10:10")
         task = item["id"]
-        self.assertEqual(item["type"], "meeting")
+        self.assertEqual(item["type"], "schedule")
+        self.assertEqual(item["end"], "2024-01-05T10:10")
         self.assertFalse(item["overdue"])
         self.assertEqual(item["alert"], "red")
         self.cli("update", task, "--due", "none", code=2)
-        self.assertEqual(self.cli("done", task)["type"], "meeting")
-        self.assertEqual(self.cli("restore", task)["type"], "meeting")
+        self.assertEqual(self.cli("done", task)["type"], "schedule")
+        self.assertEqual(self.cli("restore", task)["type"], "schedule")
         self.assertEqual(self.cli("update", task, "--type", "task", "--due", "none")["type"], "task")
-        self.cli("update", task, "--type", "meeting", code=2)
-        self.cli("add", "a", "--type", "meeting", "--due", "none", code=2)
+        self.cli("update", task, "--type", "schedule", code=2)
+        self.cli("add", "a", "--type", "schedule", "--due", "none", code=2)
+        self.cli("add", "a", "--type", "schedule", "--due", "2024-01-05T10:00",
+                 "--end", "2024-01-05T09:00", code=2)
+        self.cli("add", "a", "--end", "2024-01-05T09:00", code=2)
         self.cli("add", "b", "--type", "unknown", code=2)
 
     def test_upgrade_existing_tasks(self):
@@ -106,7 +111,7 @@ class Commands(unittest.TestCase):
                          ("task", "老任务", 3, None, True))
         changed = self.cli("update", 1, "--type", "meeting", "--due", "2027-01-05T09:30")
         self.assertEqual(changed["progress"], "说明")
-        self.assertEqual(self.cli("get", 1)["type"], "meeting")
+        self.assertEqual(self.cli("get", 1)["type"], "schedule")
 
     def test_settings(self):
         self.assertEqual(self.cli("settings"), dict(red=True, yellow=True, lead=30, previous="16:30"))

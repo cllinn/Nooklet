@@ -39,15 +39,16 @@ if ($LASTEXITCODE) { throw '进度未保存' }
 | --- | --- |
 | `--title TEXT` | 仅更新时使用，新增时标题放在 add 后面。上限 4096 个 UTF-8 字节 |
 | `--created TIME` | 形如 `2027-01-15T09:00`，新建时默认当前时间 |
-| `--type task` / `--type meeting` | 普通任务或会议，新增时默认 task，更新时可切换 |
-| `--due TIME` | 任务截止时间或会议开始时间。新增时省略取操作时刻之后的下一个 17:00。仅普通任务可用 `none` 表示长期 |
+| `--type task` / `--type schedule` | 普通任务或日程，新增时默认 task，更新时可切换。旧值 `meeting` 仍可读取和传入 |
+| `--due TIME` | 任务截止时间或日程开始时间。新增时省略取操作时刻之后的下一个 17:00。仅普通任务可用 `none` 表示长期 |
+| `--end TIME` | 日程结束时间，可选且不得早于开始时间。仅日程可用 |
 | `--owner user` / `--owner ai` | 负责人，默认 user |
 | `--state todo` / `--state doing` | 活动状态，默认 todo。完成用 done 命令 |
 | `--progress TEXT` | 可选进度说明，整体替换，允许多行，最多 16384 个 UTF-8 字节 |
 | `--clear-progress` | 清空进度说明，不与 --progress 同用 |
 | `--mute on` / `--mute off` | 单条静音，默认 off |
 
-例如，`nooklet add "项目进度会" --type meeting --due 2027-01-15T14:30` 会安排一场 14:30 开始的会议。桌面程序运行时会在 14:00 发送 Windows 通知，收进托盘也有效。改期用 `update ID --due TIME`，单场静音用 `--mute on`。全局标红提前量只影响变色。会议开始后 `overdue` 仍为 false。
+例如，`nooklet add "党建带团建主题活动" --type schedule --due 2027-01-15T13:30 --end 2027-01-15T15:00` 会安排一项日程。桌面程序运行时会在开始前 30 分钟发送 Windows 通知，收进托盘也有效。改期用 `update ID --due TIME`，单场静音用 `--mute on`。全局标红提前量只影响变色。日程开始后 `overdue` 仍为 false。
 
 ### 输出与并发
 

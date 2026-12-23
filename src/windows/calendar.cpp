@@ -63,7 +63,7 @@ void Window::calendar(Canvas& c) {
     c.circle(w-251,28,5,blue,true);
     c.label(L"任务截止",rect(w-239,10,72,36),13,secondary);
     c.circle(w-155,28,5,teal,true);
-    c.label(L"会议开始",rect(w-143,10,72,36),13,secondary);
+    c.label(L"日程时间",rect(w-143,10,72,36),13,secondary);
     iconButton(c,w-28,28,Action::close,Icon::close);
     c.line(0,55,w,55,line);
 
@@ -108,7 +108,9 @@ void Window::calendar(Canvas& c) {
             c.round(chip,5,task.meeting ? mint : sky);
             chip.left += 5;
             chip.right -= 3;
-            c.label(clockText(task)+L"  "+wide(task.title),chip,12,task.meeting ? teal : blue);
+            auto chipTime = clockText(task);
+            if (task.meeting && task.end) chipTime += L"–" + wide(formatTime(*task.end).substr(11));
+            c.label(chipTime+L"  "+wide(task.title),chip,12,task.meeting ? teal : blue);
         }
         first = next;
     }
@@ -149,7 +151,9 @@ void Window::calendar(Canvas& c) {
         if (hot == Target{Action::row,task.id}) c.round(area,10,hover);
         const auto accent = task.meeting ? teal : blue;
         c.circle(tx+4,yy+18,4,accent,true);
-        c.label(clockText(task)+(task.meeting ? L"   会议开始" : L"   任务截止"),
+        auto agendaTime = clockText(task);
+        if (task.meeting && task.end) agendaTime += L"–" + wide(formatTime(*task.end).substr(11));
+        c.label(agendaTime+(task.meeting ? L"   日程" : L"   任务截止"),
                 rect(tx+16,yy+6,room-36,24),13,accent,true);
         if (task.muted) c.icon(Icon::quiet,w-30,yy+18,secondary,15);
         auto text = wide(task.title);

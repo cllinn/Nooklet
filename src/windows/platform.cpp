@@ -2,8 +2,46 @@
 #include <shlobj.h>
 #include <filesystem>
 #include <stdexcept>
+#include <winreg.h>
 
 namespace nooklet::win {
+namespace {
+constexpr auto runKey = L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
+constexpr auto runValue = L"Nooklet";
+}
+
+bool startupEnabled() {
+    HKEY key{};
+    if (RegOpenKeyExW(HKEY_CURRENT_USER,runKey,0,KEY_QUERY_VALUE,&key) != ERROR_SUCCESS) return false;
+    DWORD type{}, size{};
+    const auto result = RegQueryValueExW(key,runValue,nullptr,&type,nullptr,&size);
+    RegCloseKey(key);
+    return result == ERROR_SUCCESS && type == REG_SZ;
+}
+
+void setStartupEnabled(bool enabled) {
+    HKEY key{};
+    if (RegCreateKeyExW(HKEY_CURRENT_USER,runKey,0,nullptr,0,KEY_SET_VALUE,nullptr,&key,nullptr) != ERROR_SUCCESS)
+        throw std::runtime_error("无法更改 Windows 登录启动设置");
+    LONG result = ERROR_SUCCESS;
+    if (enabled) {
+        std::wstring executable(32768,L'\0');
+        const DWORD length = GetModuleFileNameW(nullptr,executable.data(),static_cast<DWORD>(executable.size()));
+        if (!length || length >= executable.size()) result = ERROR_INSUFFICIENT_BUFFER;
+        else {
+            executable.resize(length);
+            const auto command = L"\"" + executable + L"\"";
+            result = RegSetValueExW(key,runValue,0,REG_SZ,
+                reinterpret_cast<const BYTE*>(command.c_str()),static_cast<DWORD>((command.size()+1)*sizeof(wchar_t)));
+        }
+    } else {
+        result = RegDeleteValueW(key,runValue);
+        if (result == ERROR_FILE_NOT_FOUND) result = ERROR_SUCCESS;
+    }
+    RegCloseKey(key);
+    if (result != ERROR_SUCCESS) throw std::runtime_error("无法更改 Windows 登录启动设置");
+}
+
 std::wstring wide(std::string_view s) {
     if (s.empty()) return {};
     const int length = static_cast<int>(s.size());

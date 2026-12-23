@@ -68,7 +68,9 @@ int main() try {
         CHECK(!reopened.importMail("message", {task}));
         CHECK(reopened.hasMailImport("message") && reopened.list().size() == 4);
         task.meeting = true;
+        task.end = *task.due + std::chrono::hours{1};
         task = reopened.put(task);
+        CHECK(reopened.get(task.id).end == task.end);
         Store desktop(path);
         desktop.markMeetingNotified(task);
         CHECK(reopened.get(task.id).meetingNotified);
@@ -91,6 +93,7 @@ int main() try {
             if (!task.meeting) continue;
             CHECK(task.meetingNotified);
             task.meeting = false;
+            task.end.reset();
             CHECK(!restarted.put(task).meetingNotified);
             CHECK(!restarted.get(task.id).meetingNotified);
             found = true;

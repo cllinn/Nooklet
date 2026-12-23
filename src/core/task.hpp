@@ -11,7 +11,8 @@ namespace nooklet {
 
 // Local wall time, at minute precision. No conversion through UTC at midnight.
 using Time = std::chrono::local_time<std::chrono::minutes>;
-inline constexpr std::chrono::minutes meetingLead{30};
+inline constexpr std::chrono::minutes scheduleLead{30};
+inline constexpr auto meetingLead = scheduleLead; // Source compatibility for existing integrations.
 using Id = std::int64_t;
 enum class Owner { user, ai };
 enum class State { todo, doing, done };
@@ -21,7 +22,8 @@ struct Task {
     Id id = 0;
     std::string title;
     Time created{};
-    std::optional<Time> due; // Deadline for tasks, start time for meetings.
+    std::optional<Time> due; // Deadline for tasks, start time for schedules.
+    std::optional<Time> end; // End time for schedules.
     bool meeting = false;
     bool meetingNotified = false; // Managed by the store, independent of edits.
     Owner owner = Owner::user;
@@ -55,7 +57,8 @@ Task draft(Time created);
 void validate(const Task& task);
 void validate(const Reminders& options);
 Alert reminder(const Task& task, const Reminders& options, Time at);
-bool meetingReminder(const Task& task, Time at);
+bool scheduleReminder(const Task& task, Time at);
+inline bool meetingReminder(const Task& task, Time at) { return scheduleReminder(task, at); }
 void finish(Task& task, Time at);
 void reopen(Task& task);
 const char* name(Owner value);
