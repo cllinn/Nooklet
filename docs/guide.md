@@ -129,4 +129,4 @@
 
 ## 许可
 
-[MIT + NO CLAUDE（MITNC-1.0）](../LICENSE) © 2026 Nooklet contributors
+[MIT 许可证](../LICENSE) © 2026 Nooklet contributors
