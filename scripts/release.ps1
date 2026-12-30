@@ -41,7 +41,7 @@ if ($LASTEXITCODE) { throw 'Release build failed.' }
 $stage = Join-Path $work $package
 [void][IO.Directory]::CreateDirectory($stage)
 $files = @(
-    'LICENSE','README.md','CHANGELOG.md','CONTRIBUTING.md','VERSION',
+    'LICENSE','README.md','README.zh-CN.md','CHANGELOG.md','CONTRIBUTING.md','VERSION',
     'docs\guide.md','docs\cli.md','docs\screenshots\hover.png','docs\screenshots\editor.png',
     'docs\screenshots\settings.png','docs\screenshots\archive.png','docs\screenshots\calendar.png',
     'docs\screenshots\dock-demo.gif',
